@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Request
 
-from app.agent.factory import BUILTIN_SUBAGENTS
 from app.config import AppSettings
 from app.schemas import SettingsStatusResponse, UpdateSettingsRequest
+from app.services.subagent_service import SubagentService
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -21,8 +21,11 @@ def _mask_key(api_key: str) -> str:
     return f"{cleaned[:4]}••••{cleaned[-4:]}"
 
 
-def _build_status(cfg: AppSettings) -> SettingsStatusResponse:
-    """构建前端所需的配置与 Subagent 名册状态对象。"""
+def _build_status(request: Request) -> SettingsStatusResponse:
+    """构建前端所需的配置、工作区预设与实时 Subagent 名册状态对象。"""
+    cfg: AppSettings = request.app.state.settings
+    subagent_service: SubagentService = request.app.state.subagent_service
+    workspace_service = request.app.state.workspace_service
     key = cfg.effective_api_key
     return SettingsStatusResponse(
         api_key_configured=bool(key),
@@ -30,18 +33,20 @@ def _build_status(cfg: AppSettings) -> SettingsStatusResponse:
         base_url=cfg.effective_base_url,
         default_model=cfg.effective_default_model,
         available_models=cfg.available_models,
-        workspace_dir=str(cfg.workspace_path),
+        workspace_dir=str(workspace_service.root),
+        workspace_name=workspace_service.root.name,
+        workspace_resettable=getattr(workspace_service, "is_resettable", lambda: False)(),
+        workspace_presets=getattr(workspace_service, "list_presets", lambda: [])(),
         global_skills_dir=str(cfg.global_skills_path),
-        workspace_skills_dir=str(cfg.workspace_skills_path),
-        subagents=BUILTIN_SUBAGENTS,
+        workspace_skills_dir=str(workspace_service.root / ".agents" / "skills"),
+        subagents=subagent_service.list_subagents(),
     )
 
 
 @router.get("", response_model=SettingsStatusResponse)
 async def get_settings_status(request: Request) -> SettingsStatusResponse:
     """返回当前 API Key 配置状态、工作区目录、Skill 路径与 Subagent 名册。"""
-    cfg: AppSettings = request.app.state.settings
-    return _build_status(cfg)
+    return _build_status(request)
 
 
 @router.patch("", response_model=SettingsStatusResponse)
@@ -57,4 +62,4 @@ async def update_runtime_settings(
         cfg.deepseek_base_url = payload.deepseek_base_url.strip()
     if payload.default_model is not None and payload.default_model.strip():
         cfg.deepseek_default_model = payload.default_model.strip()
-    return _build_status(cfg)
+    return _build_status(request)

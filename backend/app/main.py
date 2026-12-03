@@ -11,9 +11,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.agent.runner import AgentRunner
 from app.config import AppSettings
 from app.config import settings as default_settings
-from app.routers import chat, settings, skills, workspace
+from app.routers import chat, settings, skills, subagents, workspace
 from app.services.session_store import SessionStore
 from app.services.skill_service import SkillService
+from app.services.subagent_service import SubagentService
 from app.services.workspace_service import WorkspaceService
 
 
@@ -54,23 +55,30 @@ def create_app(app_settings: AppSettings | None = None) -> FastAPI:
         global_dir=cfg.global_skills_path,
         workspace_dir=cfg.workspace_skills_path,
     )
+    subagent_service = SubagentService(
+        global_dir=cfg.global_agents_path,
+        workspace_dir=cfg.workspace_agents_path,
+    )
     workspace_service = WorkspaceService(cfg.workspace_path)
     agent_runner = AgentRunner(
         workspace_dir=cfg.workspace_path,
         global_skills_dir=cfg.global_skills_path,
         session_store=session_store,
+        subagent_service=subagent_service,
         app_settings=cfg,
     )
 
     app.state.settings = cfg
     app.state.session_store = session_store
     app.state.skill_service = skill_service
+    app.state.subagent_service = subagent_service
     app.state.workspace_service = workspace_service
     app.state.agent_runner = agent_runner
 
     app.include_router(settings.router)
     app.include_router(workspace.router)
     app.include_router(skills.router)
+    app.include_router(subagents.router)
     app.include_router(chat.router)
 
     @app.get("/api/health")

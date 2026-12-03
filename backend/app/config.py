@@ -49,6 +49,10 @@ class AppSettings(BaseSettings):
         default="./skills/global",
         description="全局 Skills 根目录",
     )
+    global_agents_dir: str = Field(
+        default="./agents",
+        description="全局自定义 Subagent 定义目录（Markdown 格式）",
+    )
     sessions_dir_path: str = Field(
         default="",
         description="可选自定义会话持久化目录（默认写入 backend/data/sessions）",
@@ -114,6 +118,16 @@ class AppSettings(BaseSettings):
     def global_skills_path(self) -> Path:
         """返回全局 Skills 目录的绝对路径。"""
         return self.resolve_path(self.global_skills_dir)
+
+    @property
+    def global_agents_path(self) -> Path:
+        """返回全局 Subagent Markdown 定义目录。"""
+        return self.resolve_path(self.global_agents_dir)
+
+    @property
+    def workspace_agents_path(self) -> Path:
+        """返回当前工作区内置 Subagent 定义目录。"""
+        return self.workspace_path / ".agents" / "agents"
 
     @property
     def sessions_dir(self) -> Path:

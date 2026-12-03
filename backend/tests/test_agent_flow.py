@@ -281,3 +281,79 @@ async def test_subagent_delegation_emits_nested_subagent_events(tmp_path: Path) 
     assert "subagent_start" in event_types
     assert "subagent_event" in event_types
     assert "subagent_end" in event_types
+
+
+@pytest.mark.asyncio
+async def test_subagent_forwarded_approval_pauses_and_resumes_with_shared_store(
+    tmp_path: Path,
+) -> None:
+    """编辑需审批模式下，子 Agent (@self) 触发 edit_file 应透传审批并支持跨请求恢复落盘。"""
+    workspace, global_skills, sessions_dir = _prepare_demo_env(tmp_path)
+    store = SessionStore(sessions_dir)
+    session = store.create_session(execution_mode="approve_edits", thinking_effort="off")
+
+    def subagent_edit_model(messages: list[ModelMessage], info: AgentInfo) -> list[StreamChunk]:
+        tool_names = {t.name for t in info.function_tools}
+        returned = _extract_tool_return_names(messages)
+        # 顶层主 Agent：先委派 self 去改文件
+        user_prompts = [
+            getattr(p, "content", "")
+            for m in messages
+            for p in getattr(m, "parts", [])
+            if getattr(p, "part_kind", None) == "user-prompt"
+        ]
+        is_parent = any("委派修改" in str(text) for text in user_prompts)
+        if is_parent and "delegate_task" in tool_names:
+            if "delegate_task" not in returned:
+                return [
+                    _tool_chunk(
+                        "delegate_task",
+                        {"agent_name": "self", "task": "请修复 calc.py 的减法为加法"},
+                        "call_delegate_edit",
+                    )
+                ]
+            return ["子 Agent 已完成修复并汇报。"]
+
+        # 子 Agent (@self)：调用 edit_file 修改 calc.py
+        if "edit_file" not in returned:
+            return [
+                _tool_chunk(
+                    "edit_file",
+                    {
+                        "path": "calc.py",
+                        "old_text": "return a - b",
+                        "new_text": "return a + b",
+                    },
+                    "child_edit_1",
+                )
+            ]
+        return ["子 Agent 已成功修改 calc.py。"]
+
+    runner = AgentRunner(
+        workspace_dir=workspace,
+        global_skills_dir=global_skills,
+        session_store=store,
+        model_override=_make_stream_model(subagent_edit_model),
+    )
+
+    events1 = await _collect_events(runner.stream_user_message(session.id, "请委派修改 calc.py"))
+    assert any(e["type"] == "approval_required" for e in events1)
+
+    approval_evt = next(e for e in events1 if e["type"] == "approval_required")
+    approvals = approval_evt["approvals"]
+    assert len(approvals) == 1
+    assert approvals[0]["tool_name"] == "edit_file"
+    assert "self" in approvals[0]["agent_path"]
+    assert "+    return a + b" in (approvals[0]["diff_preview"] or "")
+    # 批准前磁盘文件不应变动
+    assert "return a - b" in (workspace / "calc.py").read_text(encoding="utf-8")
+
+    # 通过跨请求恢复审批，应成功恢复挂起的子 Agent 并完成修改
+    events2 = await _collect_events(
+        runner.stream_approval_resume(
+            session.id,
+            decisions=[{"tool_call_id": approvals[0]["tool_call_id"], "approved": True}],
+        )
+    )
+    assert any(e["type"] == "text_delta" and "修复" in e["delta"] for e in events2)
+    assert "return a + b" in (workspace / "calc.py").read_text(encoding="utf-8")

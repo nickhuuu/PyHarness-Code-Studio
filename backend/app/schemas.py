@@ -1,6 +1,7 @@
 """后端 REST 与 SSE 协议的数据模型定义。
 
-统一约束前后端交互契约，确保类型安全与文档自描述性。
+统一约束前后端交互契约，涵盖会话、流式事件、工具审批、多文件 Skill 技能包、
+可配置 Subagent 名册以及多演示工作区动态切换接口。
 """
 
 from __future__ import annotations
@@ -12,15 +13,63 @@ from pydantic import BaseModel, Field
 
 from app.config import ExecutionMode, SkillScope, ThinkingEffort
 
+SubagentScope = Literal["global", "workspace", "builtin"]
+
 
 class SubagentDescriptor(BaseModel):
-    """对外展示的 Subagent 能力描述信息。"""
+    """对外展示与配置的 Subagent 完整定义。"""
 
     name: str
     title: str
     description: str
     role: str
     readonly: bool = False
+    enabled: bool = True
+    scope: SubagentScope = "global"
+    instructions: str = ""
+    file_path: str | None = None
+    overridden_by_workspace: bool = False
+
+
+class CreateSubagentRequest(BaseModel):
+    """新建自定义 Subagent 请求体。"""
+
+    name: str = Field(..., min_length=1, max_length=48, pattern=r"^[a-z0-9][a-z0-9-_]*$")
+    title: str = Field(..., min_length=1, max_length=60)
+    role: str = Field(default="专项协作子助手", max_length=80)
+    description: str = Field(..., min_length=1, max_length=300)
+    readonly: bool = True
+    enabled: bool = True
+    instructions: str = Field(..., min_length=1)
+
+
+class UpdateSubagentRequest(BaseModel):
+    """更新 Subagent 属性与 System Prompt 的请求体。"""
+
+    title: str | None = None
+    role: str | None = None
+    description: str | None = None
+    readonly: bool | None = None
+    enabled: bool | None = None
+    instructions: str | None = None
+
+
+class WorkspacePreset(BaseModel):
+    """可切换的工作区预设项。"""
+
+    id: str
+    name: str
+    path: str
+    description: str
+    resettable: bool = False
+    active: bool = False
+
+
+class SwitchWorkspaceRequest(BaseModel):
+    """切换当前活跃工作区请求体（支持预设 ID 或自定义本地目录路径）。"""
+
+    preset_id: str | None = None
+    custom_path: str | None = None
 
 
 class SettingsStatusResponse(BaseModel):
@@ -32,6 +81,9 @@ class SettingsStatusResponse(BaseModel):
     default_model: str
     available_models: list[str]
     workspace_dir: str
+    workspace_name: str
+    workspace_resettable: bool = False
+    workspace_presets: list[WorkspacePreset] = Field(default_factory=list)
     global_skills_dir: str
     workspace_skills_dir: str
     subagents: list[SubagentDescriptor]
@@ -64,7 +116,7 @@ class UpdateSessionRequest(BaseModel):
 
 
 class PendingApprovalItem(BaseModel):
-    """单个待用户审批的工具调用请求。"""
+    """单个待用户审批的工具调用请求（支持标识来自子 Agent 的转发审批）。"""
 
     tool_call_id: str
     tool_name: str
@@ -74,6 +126,7 @@ class PendingApprovalItem(BaseModel):
     diff_preview: str | None = None
     target_path: str | None = None
     command: str | None = None
+    agent_path: list[str] = Field(default_factory=list)
 
 
 class ChatMessageRecord(BaseModel):
@@ -84,6 +137,9 @@ class ChatMessageRecord(BaseModel):
     content: str = ""
     thinking: str = ""
     thinking_ms: int = 0
+    resolved_model: str | None = None
+    execution_mode: ExecutionMode | None = None
+    thinking_effort: ThinkingEffort | None = None
     tool_calls: list[dict[str, Any]] = Field(default_factory=list)
     subagents: list[dict[str, Any]] = Field(default_factory=list)
     pending_approvals: list[PendingApprovalItem] = Field(default_factory=list)
@@ -149,16 +205,33 @@ class SkillItem(BaseModel):
     relative_path: str
     overridden_by_workspace: bool = False
     preview: str = ""
+    extra_files_count: int = 0
     updated_at: datetime
 
 
 class SkillDetail(SkillItem):
-    """Skill 完整内容（原始 Markdown + 解析后的正文与元数据）。"""
+    """Skill 完整内容（原始 Markdown + 解析后的正文与附属脚本/参考文件列表）。"""
 
     raw_content: str
     body: str
     frontmatter: dict[str, Any] = Field(default_factory=dict)
     extra_files: list[str] = Field(default_factory=list)
+
+
+class SkillFileContent(BaseModel):
+    """Skill 附属文件（如 scripts/*.py、references/*.md）的内容响应。"""
+
+    relative_path: str
+    content: str
+    language: str
+    size: int
+
+
+class SaveSkillFileRequest(BaseModel):
+    """创建或更新 Skill 附属文件的请求体。"""
+
+    relative_path: str = Field(..., min_length=1, max_length=160)
+    content: str = Field(default="")
 
 
 class CreateSkillRequest(BaseModel):

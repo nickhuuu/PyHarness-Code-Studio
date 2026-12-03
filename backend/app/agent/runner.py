@@ -1,4 +1,4 @@
-"""Agent 流式执行器：统一封装 SSE 事件流、审批挂起恢复与 Subagent 嵌套事件桥接。"""
+"""Agent 流式执行器：统一封装 SSE 事件流、审批挂起恢复（含子 Agent 转发审批）与事件桥接。"""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from pydantic import TypeAdapter
 from pydantic_ai import (
     AgentRunResultEvent,
     AgentStreamEvent,
@@ -31,14 +32,21 @@ from pydantic_ai import (
     ToolDenied,
 )
 from pydantic_ai.models import Model
+from pydantic_ai_harness.sub_agents._deferred import (
+    InMemoryDeferredStateStore,
+    delegated_requests,
+    delegated_results,
+)
 
 from app.agent.diff_preview import build_tool_diff_preview
 from app.agent.factory import build_coding_agent, resolve_model
 from app.config import AppSettings, ExecutionMode, ThinkingEffort
 from app.schemas import ChatMessageRecord, PendingApprovalItem
 from app.services.session_store import SessionStore, StoredSession
+from app.services.subagent_service import SubagentService
 
 _SENTINEL = object()
+_DEFERRED_REQ_ADAPTER = TypeAdapter(DeferredToolRequests)
 
 
 def _parse_args_dict(raw_args: Any) -> dict[str, Any]:
@@ -86,24 +94,32 @@ class AgentRunner:
         workspace_dir: Path,
         global_skills_dir: Path,
         session_store: SessionStore,
+        subagent_service: SubagentService | None = None,
         app_settings: AppSettings | None = None,
         model_override: Model | None = None,
     ) -> None:
         self._workspace_dir = workspace_dir.resolve()
         self._global_skills_dir = global_skills_dir.resolve()
         self._session_store = session_store
+        self._subagent_service = subagent_service
         self._settings = app_settings
         self._model_override = model_override
+        # 跨 HTTP 请求共享的子 Agent 审批挂起状态存储（确保 forward_deferred_calls 可正确恢复）
+        self._deferred_state_store = InMemoryDeferredStateStore()
+
+    def set_workspace_dir(self, workspace_dir: Path) -> None:
+        """动态切换活跃工作区目录，立即作用于下一轮 Agent 运行。"""
+        self._workspace_dir = workspace_dir.resolve()
 
     def _resolve_model_for_session(
         self,
         session: StoredSession,
         model_name: str | None,
         thinking_effort: ThinkingEffort,
-    ) -> Model:
-        """优先使用测试注入模型，否则根据配置创建真实 LLM 模型。"""
+    ) -> tuple[Model, str]:
+        """优先使用测试注入模型，否则根据配置创建真实 LLM 模型并返回生效模型名。"""
         if self._model_override is not None:
-            return self._model_override
+            return self._model_override, (model_name or session.model)
         if self._settings is None:
             raise ValueError("缺少 AppSettings 配置，无法初始化模型")
         return resolve_model(
@@ -137,7 +153,6 @@ class AgentRunner:
         if model_name is not None and model_name.strip():
             session.model = model_name.strip()
 
-        # 首次发消息时用用户首句自动命名会话
         if not session.messages and session.title in {"新编程会话", "新对话"}:
             trimmed = content.strip().splitlines()[0]
             session.title = trimmed[:28] + ("…" if len(trimmed) > 28 else "")
@@ -163,7 +178,7 @@ class AgentRunner:
         session_id: str,
         decisions: list[dict[str, Any]],
     ) -> AsyncIterator[dict[str, Any]]:
-        """接收用户审批结果，通过 Pydantic AI 原生 DeferredToolResults 恢复挂起运行。"""
+        """接收用户审批结果，通过原生 DeferredToolResults + delegated_results 恢复挂起运行。"""
         session = self._session_store.get(session_id)
         if not session.pending_approvals:
             yield {"type": "error", "message": "当前会话没有待处理的审批请求。"}
@@ -179,7 +194,12 @@ class AgentRunner:
                 reason = (decision or {}).get("message") or "用户拒绝执行此敏感操作。"
                 approval_map[pending.tool_call_id] = ToolDenied(message=str(reason))
 
-        # 清除挂起标记并在上一条助手记录中回写审批状态
+        flat_results = DeferredToolResults(approvals=approval_map)
+        routed_results = flat_results
+        if session.raw_deferred_requests is not None:
+            raw_deferred = _DEFERRED_REQ_ADAPTER.validate_python(session.raw_deferred_requests)
+            routed_results = delegated_results(raw_deferred, flat_results)
+
         if session.messages and session.messages[-1].role == "assistant":
             last_assistant = session.messages[-1]
             for tc in last_assistant.tool_calls:
@@ -191,12 +211,13 @@ class AgentRunner:
             last_assistant.pending_approvals = []
 
         session.pending_approvals = []
+        session.raw_deferred_requests = None
         self._session_store.save(session)
 
         async for evt in self._run_stream(
             session=session,
             user_prompt=None,
-            deferred_tool_results=DeferredToolResults(approvals=approval_map),
+            deferred_tool_results=routed_results,
         ):
             yield evt
 
@@ -209,7 +230,7 @@ class AgentRunner:
     ) -> AsyncIterator[dict[str, Any]]:
         """核心流式驱动逻辑：并发消费主 Agent 事件与 Subagent 回调事件队列。"""
         try:
-            model = self._resolve_model_for_session(
+            model, effective_model = self._resolve_model_for_session(
                 session,
                 session.model,
                 session.thinking_effort,
@@ -224,7 +245,6 @@ class AgentRunner:
         subagent_index: dict[str, dict[str, Any]] = {}
         thinking_started_at: float | None = None
 
-        # 如果是审批恢复，延续上一条助手消息卡片以保持时间线连贯；否则创建新助手消息
         if (
             deferred_tool_results is not None
             and session.messages
@@ -237,10 +257,15 @@ class AgentRunner:
             for sub in assistant_record.subagents:
                 if sub.get("tool_call_id"):
                     subagent_index[sub["tool_call_id"]] = sub
+                    if sub.get("status") == "running":
+                        active_subagent_calls.append(sub)
         else:
             assistant_record = ChatMessageRecord(
                 id=uuid.uuid4().hex[:10],
                 role="assistant",
+                resolved_model=effective_model,
+                execution_mode=session.execution_mode,
+                thinking_effort=session.thinking_effort,
                 created_at=datetime.now(UTC),
             )
             session.messages.append(assistant_record)
@@ -268,13 +293,21 @@ class AgentRunner:
                         sub_record.setdefault("events", []).append(payload)
                     await queue.put(payload)
 
+        subagent_defs = None
+        include_self = True
+        if self._subagent_service is not None:
+            subagent_defs, include_self = self._subagent_service.get_active_definitions()
+
         agent = build_coding_agent(
             model=model,
             workspace_dir=self._workspace_dir,
             global_skills_dir=self._global_skills_dir,
             execution_mode=session.execution_mode,
             thinking_effort=session.thinking_effort,
+            subagent_definitions=subagent_defs,
+            include_self_subagent=include_self,
             subagent_event_handler=handle_subagent_events,
+            deferred_state_store=self._deferred_state_store,
         )
 
         async def _producer() -> None:
@@ -287,6 +320,7 @@ class AgentRunner:
                     "execution_mode": session.execution_mode,
                     "thinking_effort": session.thinking_effort,
                     "model": session.model,
+                    "resolved_model": effective_model,
                     "is_resume": deferred_tool_results is not None,
                 }
             )
@@ -305,9 +339,7 @@ class AgentRunner:
                             tool_call_index=tool_call_index,
                             subagent_index=subagent_index,
                             active_subagent_calls=active_subagent_calls,
-                            thinking_timer_box=[thinking_started_at],
                         )
-                        # 同步思考计时状态
                         if isinstance(event, PartStartEvent) and isinstance(
                             event.part, ThinkingPart
                         ):
@@ -426,7 +458,6 @@ class AgentRunner:
         tool_call_index: dict[str, dict[str, Any]],
         subagent_index: dict[str, dict[str, Any]],
         active_subagent_calls: list[dict[str, Any]],
-        thinking_timer_box: list[float | None],
     ) -> None:
         """处理主 Agent 的每个流式事件并写入展示记录与输出队列。"""
         if isinstance(event, PartStartEvent):
@@ -505,31 +536,32 @@ class AgentRunner:
                 }
             )
 
-            # 识别 SubAgents 原生委派工具调用，推送专属 subagent_start 事件
             if part.tool_name == "delegate_task":
                 agent_name = str(args.get("agent_name") or args.get("agent") or "self")
                 task_text = str(args.get("task") or args.get("prompt") or "")
-                sub_record = {
-                    "tool_call_id": part.tool_call_id,
-                    "agent_name": agent_name,
-                    "task": task_text,
-                    "status": "running",
-                    "events": [],
-                    "summary": "",
-                    "started_at": time.perf_counter(),
-                    "duration_ms": 0,
-                }
-                subagent_index[part.tool_call_id] = sub_record
-                active_subagent_calls.append(sub_record)
-                assistant_record.subagents.append(sub_record)
-                await queue.put(
-                    {
-                        "type": "subagent_start",
+                existing_sub = subagent_index.get(part.tool_call_id)
+                if existing_sub is None:
+                    sub_record = {
                         "tool_call_id": part.tool_call_id,
                         "agent_name": agent_name,
                         "task": task_text,
+                        "status": "running",
+                        "events": [],
+                        "summary": "",
+                        "started_at": time.perf_counter(),
+                        "duration_ms": 0,
                     }
-                )
+                    subagent_index[part.tool_call_id] = sub_record
+                    active_subagent_calls.append(sub_record)
+                    assistant_record.subagents.append(sub_record)
+                    await queue.put(
+                        {
+                            "type": "subagent_start",
+                            "tool_call_id": part.tool_call_id,
+                            "agent_name": agent_name,
+                            "task": task_text,
+                        }
+                    )
 
         elif isinstance(event, FunctionToolResultEvent):
             cid = event.tool_call_id
@@ -563,7 +595,6 @@ class AgentRunner:
                 }
             )
 
-            # 若为 Subagent 委派返回，关闭对应 Subagent 嵌套卡片
             sub_record = subagent_index.get(cid)
             if sub_record is not None:
                 started = sub_record.pop("started_at", None)
@@ -601,14 +632,18 @@ class AgentRunner:
             assistant_record.usage = usage_dict
             await queue.put({"type": "usage_update", "usage": usage_dict})
 
-            # 清理工具对象中的临时计时字段，避免序列化污染
             for tc in assistant_record.tool_calls:
                 tc.pop("started_at", None)
             for sub in assistant_record.subagents:
                 sub.pop("started_at", None)
 
             if isinstance(result.output, DeferredToolRequests):
-                pending_items = self._build_pending_approvals(result.output)
+                raw_deferred = result.output
+                session.raw_deferred_requests = _DEFERRED_REQ_ADAPTER.dump_python(
+                    raw_deferred, mode="json"
+                )
+                flat_deferred = delegated_requests(raw_deferred)
+                pending_items = self._build_pending_approvals(flat_deferred)
                 session.pending_approvals = pending_items
                 assistant_record.pending_approvals = pending_items
                 for item in pending_items:
@@ -631,6 +666,7 @@ class AgentRunner:
                 )
             else:
                 session.pending_approvals = []
+                session.raw_deferred_requests = None
                 assistant_record.pending_approvals = []
                 await queue.put(
                     {
@@ -645,7 +681,7 @@ class AgentRunner:
         self,
         deferred: DeferredToolRequests,
     ) -> list[PendingApprovalItem]:
-        """将 DeferredToolRequests 转化为带 Diff / 命令预览的审批条目列表。"""
+        """将（已扁平化的）DeferredToolRequests 转化为带 Diff / 命令与子 Agent 来源的审批项。"""
         items: list[PendingApprovalItem] = []
         raw_calls = list(deferred.approvals) + list(deferred.calls)
         metadata_map = deferred.metadata or {}
@@ -653,7 +689,13 @@ class AgentRunner:
         for call in raw_calls:
             args = _parse_args_dict(call.args)
             meta = metadata_map.get(call.tool_call_id, {})
-            default_reason = "当前处于「编辑需审批」模式，敏感操作需经您确认后执行。"
+            raw_path = meta.get("agent_path")
+            agent_path = [str(p) for p in raw_path] if isinstance(raw_path, (list, tuple)) else []
+            default_reason = (
+                f"子 Agent @{' → @'.join(agent_path)} 请求执行敏感操作，需经您确认。"
+                if agent_path
+                else "当前处于「编辑需审批」模式，敏感操作需经您确认后执行。"
+            )
             reason = str(meta.get("reason") or default_reason)
             category = _classify_tool(call.tool_name)
             diff_preview = build_tool_diff_preview(
@@ -674,6 +716,7 @@ class AgentRunner:
                     diff_preview=diff_preview,
                     target_path=target_path,
                     command=command,
+                    agent_path=agent_path,
                 )
             )
         return items

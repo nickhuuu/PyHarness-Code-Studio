@@ -39,6 +39,7 @@ class StoredSession:
     messages: list[ChatMessageRecord] = field(default_factory=list)
     pending_approvals: list[PendingApprovalItem] = field(default_factory=list)
     pydantic_messages: list[ModelMessage] = field(default_factory=list)
+    raw_deferred_requests: dict[str, Any] | None = None
 
     def to_summary(self) -> SessionSummary:
         """转换为会话列表摘要对象。"""
@@ -109,6 +110,7 @@ class SessionStore:
                         for a in raw.get("pending_approvals", [])
                     ],
                     pydantic_messages=pydantic_msgs,
+                    raw_deferred_requests=raw.get("raw_deferred_requests"),
                 )
                 self._cache[session.id] = session
             except Exception:
@@ -131,6 +133,7 @@ class SessionStore:
             "pydantic_messages": json.loads(
                 ModelMessagesTypeAdapter.dump_json(session.pydantic_messages).decode("utf-8")
             ),
+            "raw_deferred_requests": session.raw_deferred_requests,
         }
         target = self._file_for(session.id)
         tmp = target.with_suffix(".tmp")
