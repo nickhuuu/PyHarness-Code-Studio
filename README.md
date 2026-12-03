@@ -1,7 +1,7 @@
 <div align="center">
   <p><img src="./docs/readme/orion-coder-hero.jpg" alt="ORION Coder · Local AI Coding Workspace" width="100%" /></p>
   <h1>ORION Coder</h1>
-  <p><strong>本地 AI 编程工作台，支持 Diff 审批与 Git 回滚。</strong></p>
+  <p><strong>ORION Coder 是一款本地 AI 编程工作台，支持切换工作区、管理全局与工作区的多文件 Skills、配置并委派 Subagent，让你通过思考强度可调的流式对话跟踪执行，按需审批文件 Diff 和 Shell 命令或切换至全自动模式，任务结束后还可通过 Git 逐文件复查，并在回滚 Agent 改动时保留原有的未提交修改。</strong></p>
   <p>
     <a href="https://github.com/nickhuuu/PyHarness-Code-Studio/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/nickhuuu/PyHarness-Code-Studio/actions/workflows/ci.yml/badge.svg?branch=main" alt="main 分支的 CI 状态" height="22" /></a>
     <a href="./backend/pyproject.toml"><img src="./docs/readme/badge-python.svg" alt="Python 3.11+" height="22" /></a>
