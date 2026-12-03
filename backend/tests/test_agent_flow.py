@@ -20,7 +20,7 @@ from pydantic_ai.models.function import (
     FunctionModel,
 )
 
-from app.agent.runner import AgentRunner
+from app.agent.runner import AgentRunner, _append_coalesced_subagent_event, _format_run_error
 from app.services.session_store import SessionStore
 
 StreamChunk = str | dict[int, DeltaToolCall] | dict[int, DeltaThinkingPart]
@@ -361,3 +361,22 @@ async def test_subagent_forwarded_approval_pauses_and_resumes_with_shared_store(
     )
     assert any(e["type"] == "text_delta" and "修复" in e["delta"] for e in events2)
     assert "return a + b" in (workspace / "calc.py").read_text(encoding="utf-8")
+
+
+def test_subagent_delta_coalescing_and_error_formatting() -> None:
+    """连续子 Agent 增量应自动合并避免 JSON 膨胀，且空消息异常必须输出明确错误类型。"""
+    bucket: list[dict[str, Any]] = []
+    _append_coalesced_subagent_event(
+        bucket,
+        {"parent_call_id": "p1", "kind": "thinking", "content": "第1段"},
+    )
+    _append_coalesced_subagent_event(
+        bucket,
+        {"parent_call_id": "p1", "kind": "thinking", "content": "第2段"},
+    )
+    assert len(bucket) == 1
+    assert bucket[0]["content"] == "第1段第2段"
+
+    msg = _format_run_error(NotImplementedError())
+    assert "NotImplementedError" in msg
+    assert len(msg) > 20

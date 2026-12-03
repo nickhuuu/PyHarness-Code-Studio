@@ -92,7 +92,16 @@ export function applyStreamEvent(
     case 'subagent_event': {
       const target = assistant.subagents.find((s) => s.tool_call_id === event.parent_call_id)
       if (target) {
-        target.events.push(event)
+        const last = target.events[target.events.length - 1]
+        if (
+          (event.kind === 'thinking' || event.kind === 'text') &&
+          last &&
+          last.kind === event.kind
+        ) {
+          last.content = `${last.content ?? ''}${event.content ?? ''}`
+        } else {
+          target.events.push({ ...event })
+        }
       }
       return {}
     }

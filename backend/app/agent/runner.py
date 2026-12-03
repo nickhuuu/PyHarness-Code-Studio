@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
+import os
 import time
 import uuid
 from collections.abc import AsyncIterable, AsyncIterator
@@ -48,6 +50,39 @@ from app.services.subagent_service import SubagentService
 
 _SENTINEL = object()
 _DEFERRED_REQ_ADAPTER = TypeAdapter(DeferredToolRequests)
+logger = logging.getLogger(__name__)
+
+
+def _append_coalesced_subagent_event(
+    events: list[dict[str, Any]],
+    payload: dict[str, Any],
+) -> None:
+    """将子 Agent 连续到达的 thinking/text 增量合并到同一条目，避免持久化 JSON 膨胀。"""
+    kind = payload.get("kind")
+    if (
+        kind in ("thinking", "text")
+        and events
+        and events[-1].get("kind") == kind
+        and events[-1].get("parent_call_id") == payload.get("parent_call_id")
+    ):
+        events[-1]["content"] = f"{events[-1].get('content', '')}{payload.get('content', '')}"
+        return
+    events.append(dict(payload))
+
+
+def _format_run_error(exc: Exception) -> str:
+    """生成带异常类型的清晰中文错误提示，避免出现空字符串报错。"""
+    detail = str(exc).strip()
+    exc_name = type(exc).__name__
+    if os.name == "nt" and isinstance(exc, NotImplementedError):
+        return (
+            "Agent 执行出错（NotImplementedError）：Windows 下 Uvicorn 使用 --reload "
+            "会回退为 SelectorEventLoop 导致无法执行异步 Shell 命令；"
+            "请去掉 --reload 重启后端（uvicorn app.main:app --host 127.0.0.1 --port 8000）。"
+        )
+    if detail:
+        return f"Agent 执行出错（{exc_name}）：{detail}"
+    return f"Agent 执行出错（{exc_name}）"
 
 
 def _parse_args_dict(raw_args: Any) -> dict[str, Any]:
@@ -295,7 +330,10 @@ class AgentRunner:
                 if payload is not None:
                     sub_record = subagent_index.get(parent_call_id)
                     if sub_record is not None:
-                        sub_record.setdefault("events", []).append(payload)
+                        _append_coalesced_subagent_event(
+                            sub_record.setdefault("events", []),
+                            payload,
+                        )
                     await queue.put(payload)
 
         subagent_defs = None
@@ -375,7 +413,8 @@ class AgentRunner:
                             }
                         )
             except Exception as exc:
-                await queue.put({"type": "error", "message": f"Agent 执行出错：{exc}"})
+                logger.exception("Agent 流式执行异常")
+                await queue.put({"type": "error", "message": _format_run_error(exc)})
             finally:
                 if thinking_started_at is not None:
                     assistant_record.thinking_ms += int(

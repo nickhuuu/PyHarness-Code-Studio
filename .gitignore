@@ -27,8 +27,9 @@ frontend/.vite/
 *.tsbuildinfo
 *.local
 
-# 运行期临时会话数据
+# 运行期临时会话数据与 Harness 临时壳目录
 backend/data/sessions/
+.pydantic-ai-harness/
 
 # 系统与编辑器文件
 .DS_Store

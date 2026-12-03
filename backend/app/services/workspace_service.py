@@ -15,6 +15,7 @@ from app.schemas import WorkspaceFileContent, WorkspaceNode, WorkspacePreset
 # 浏览目录树时默认跳过的缓存与构建目录
 _IGNORED_NAMES = {
     ".git",
+    ".pydantic-ai-harness",
     "__pycache__",
     ".pytest_cache",
     ".mypy_cache",

@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -78,11 +79,15 @@ _MAIN_INSTRUCTIONS = """你是 ORION 编程助手，运行在受控的工作区�
 
 
 def build_workspace_capability(workspace_dir: Path) -> LocalWorkspace[Any] | WindowsWorkspace[Any]:
-    """根据运行操作系统自动选用 WindowsWorkspace 或 LocalWorkspace。"""
+    """根据运行操作系统自动选用 WindowsWorkspace 或 LocalWorkspace，并注入当前 venv PATH。"""
     resolved = str(workspace_dir.resolve())
+    venv_bin = str(Path(sys.executable).resolve().parent)
+    current_path = os.environ.get("PATH", "")
+    merged_path = f"{venv_bin}{os.pathsep}{current_path}" if current_path else venv_bin
+    env = {"PATH": merged_path}
     if os.name == "nt":
-        return WindowsWorkspace(resolved)
-    return LocalWorkspace(resolved)
+        return WindowsWorkspace(resolved, env=env)
+    return LocalWorkspace(resolved, env=env)
 
 
 def resolve_effective_model_name(
