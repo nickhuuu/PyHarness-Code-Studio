@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { apiClient } from '@/api/client'
 import ChatComposer from '@/components/ChatComposer.vue'
+import DiffViewerModal from '@/components/DiffViewerModal.vue'
 import FileViewerModal from '@/components/FileViewerModal.vue'
 import MessageTimeline from '@/components/MessageTimeline.vue'
 import SettingsModal from '@/components/SettingsModal.vue'
@@ -33,7 +34,13 @@ const workspace = useWorkspace()
 const skills = useSkills()
 const chat = useChatSession(() => {
   void workspace.refreshTree()
+  void workspace.refreshChanges()
 })
+
+// P0 一致性保护：任务流式执行中或存在挂起审批时锁定工作区切换与重置
+const workspaceLocked = computed(
+  () => chat.isStreaming.value || chat.pendingApprovals.value.length > 0,
+)
 
 function flashNotice(text: string) {
   bannerNotice.value = text
@@ -49,6 +56,7 @@ async function bootstrap() {
     await Promise.all([
       chat.loadSessions(settings.value.default_model),
       workspace.refreshTree(),
+      workspace.refreshChanges(),
       skills.refreshSkills(),
     ])
   } catch (err) {
@@ -80,7 +88,11 @@ async function handleSwitchWorkspace(payload: { preset_id?: string; custom_path?
   initError.value = null
   try {
     settings.value = await apiClient.switchWorkspace(payload)
-    await Promise.all([workspace.refreshTree(), skills.refreshSkills(true)])
+    await Promise.all([
+      workspace.refreshTree(),
+      workspace.refreshChanges(),
+      skills.refreshSkills(true),
+    ])
     flashNotice(`已切换工作区至 ${settings.value.workspace_name}，Workspace Skills 与 Subagents 已同步`)
   } catch (err) {
     initError.value = (err as Error).message
@@ -94,12 +106,38 @@ async function handleResetWorkspace() {
   initError.value = null
   try {
     await apiClient.resetWorkspace()
-    await Promise.all([workspace.refreshTree(), skills.refreshSkills()])
+    await Promise.all([workspace.refreshTree(), workspace.refreshChanges(), skills.refreshSkills()])
     flashNotice(`已将演示工作区 ${settings.value?.workspace_name ?? ''} 重置为初始状态`)
   } catch (err) {
     initError.value = (err as Error).message
   } finally {
     busyWorkspace.value = false
+  }
+}
+
+async function handleRevertSingle(path: string) {
+  initError.value = null
+  try {
+    const reverted = await workspace.revertSingleFile(path)
+    if (reverted.length > 0) {
+      flashNotice(`已安全回滚文件 ${reverted[0]}（原有未提交修改已保留）`)
+    }
+  } catch (err) {
+    initError.value = (err as Error).message
+  }
+}
+
+async function handleRevertAllAgent() {
+  initError.value = null
+  try {
+    const reverted = await workspace.revertAgentChanges()
+    flashNotice(
+      reverted.length > 0
+        ? `已安全回滚 ${reverted.length} 个 Agent 修改的文件：${reverted.join(', ')}`
+        : '当前没有可回滚的 Agent 修改',
+    )
+  } catch (err) {
+    initError.value = (err as Error).message
   }
 }
 
@@ -192,9 +230,13 @@ onMounted(() => {
       :workspace-dir="settings?.workspace_dir ?? ''"
       :workspace-presets="settings?.workspace_presets ?? []"
       :workspace-resettable="settings?.workspace_resettable ?? false"
+      :workspace-locked="workspaceLocked"
+      :git-changes="workspace.changes.value"
+      :agent-modified-count="workspace.agentModifiedCount.value"
       :subagents="settings?.subagents ?? []"
       :skill-count="skills.skills.value.length"
       :busy-workspace="busyWorkspace"
+      :reverting="workspace.reverting.value"
       @create-session="handleCreateSession"
       @select-session="chat.selectSession"
       @delete-session="(id) => chat.deleteSession(id, settings?.default_model ?? 'deepseek-chat')"
@@ -203,6 +245,10 @@ onMounted(() => {
       @switch-workspace-preset="(presetId) => handleSwitchWorkspace({ preset_id: presetId })"
       @switch-workspace-custom="(customPath) => handleSwitchWorkspace({ custom_path: customPath })"
       @reset-workspace="handleResetWorkspace"
+      @refresh-changes="workspace.refreshChanges"
+      @open-change-diff="workspace.openChangeDiff"
+      @revert-single-change="handleRevertSingle"
+      @revert-all-agent-changes="handleRevertAllAgent"
       @delegate-subagent="handleDelegateSubagent"
       @edit-subagent="openEditSubagent"
       @create-subagent="openCreateSubagent"
@@ -285,6 +331,15 @@ onMounted(() => {
 
     <!-- 演示工作区文件预览弹窗 -->
     <FileViewerModal :file="workspace.previewFile.value" @close="workspace.closePreview" />
+
+    <!-- Git 变更文件级 Unified Diff 审查与安全回滚弹窗 -->
+    <DiffViewerModal
+      :diff-data="workspace.activeDiff.value"
+      :reverting="workspace.reverting.value"
+      :locked="workspaceLocked"
+      @close="workspace.closeChangeDiff"
+      @revert="handleRevertSingle"
+    />
 
     <!-- API 设置弹窗 -->
     <SettingsModal

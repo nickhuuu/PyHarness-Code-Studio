@@ -1,5 +1,8 @@
 import type {
   ExecutionMode,
+  GitFileChangeItem,
+  GitFileDiffResponse,
+  RevertChangeResponse,
   SessionDetail,
   SessionSummary,
   SettingsStatus,
@@ -117,6 +120,14 @@ export const apiClient = {
   resetWorkspace: () =>
     requestJson<WorkspaceNode[]>('/workspace/reset', {
       method: 'POST',
+    }),
+  listWorkspaceChanges: () => requestJson<GitFileChangeItem[]>('/workspace/changes'),
+  getWorkspaceChangeDiff: (path: string) =>
+    requestJson<GitFileDiffResponse>(`/workspace/changes/diff?path=${encodeURIComponent(path)}`),
+  revertWorkspaceChanges: (payload: { path?: string; scope: 'file' | 'agent_only' }) =>
+    requestJson<RevertChangeResponse>('/workspace/changes/revert', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
 
   // 多文件 Skills 技能包管理

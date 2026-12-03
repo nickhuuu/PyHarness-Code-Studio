@@ -171,6 +171,30 @@ export interface WorkspaceFileContent {
   language: string
 }
 
+export interface GitFileChangeItem {
+  path: string
+  status: 'modified' | 'added' | 'deleted' | 'untracked'
+  additions: number
+  deletions: number
+  agent_modified: boolean
+  had_user_edits_before_agent: boolean
+  safe_to_revert: boolean
+}
+
+export interface GitFileDiffResponse {
+  path: string
+  status: 'modified' | 'added' | 'deleted' | 'untracked'
+  diff: string
+  agent_modified: boolean
+  had_user_edits_before_agent: boolean
+  safe_to_revert: boolean
+}
+
+export interface RevertChangeResponse {
+  reverted_files: string[]
+  remaining_changes: GitFileChangeItem[]
+}
+
 export type StreamEvent =
   | {
       type: 'run_start'
