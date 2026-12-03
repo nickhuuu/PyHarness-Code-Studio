@@ -1,0 +1,36 @@
+# 题目原文档（不提交至公开仓库）
+orion-interview-assignment-zhCN.md
+
+# 环境变量与密钥
+.env
+.env.local
+backend/.env
+
+# Python 虚拟环境与缓存
+.venv/
+backend/.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+dist/
+build/
+
+# Node 与前端构建产物
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+*.local
+
+# 运行期临时会话数据
+backend/data/sessions/
+
+# 系统与编辑器文件
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
