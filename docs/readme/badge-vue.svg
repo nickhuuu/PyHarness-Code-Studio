@@ -1,5 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="66" height="22" viewBox="0 0 66 22" role="img" aria-label="Vue 3">
-  <rect x=".5" y=".5" width="65" height="21" rx="5.5" fill="#141c33" stroke="#354367"/>
-  <path d="m7 7 5 8 5-8h-2.4L12 11.5 9.4 7Z" fill="#78e8bd"/>
-  <text x="23" y="15" fill="#f2f5ff" font-family="Verdana, Arial, sans-serif" font-size="10.5" font-weight="600">Vue <tspan fill="#78e8bd">3</tspan></text>
-</svg>
