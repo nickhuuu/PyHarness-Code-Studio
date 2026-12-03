@@ -149,3 +149,13 @@ pnpm test
 pnpm type-check
 pnpm build
 ```
+
+---
+
+## 开源协议（License）
+
+本项目采用 [**PolyForm Noncommercial License 1.0.0**](./LICENSE)（`PolyForm-Noncommercial-1.0.0`）协议开源：
+
+- **允许**：个人学习、技术研究、代码评审及任何**非商业用途**的使用、修改与分发（需保留版权与协议声明）。
+- **禁止**：未经作者书面授权的任何商业用途。
+
