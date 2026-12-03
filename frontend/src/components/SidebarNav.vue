@@ -8,9 +8,9 @@ import {
   Plus,
   RefreshCw,
   ShieldAlert,
-  Sparkles,
   Trash2,
 } from 'lucide-vue-next'
+import orionLogo from '@/assets/oclogo_dark.svg'
 import WorkspaceTreeNode from '@/components/WorkspaceTreeNode.vue'
 import type { SessionSummary, SubagentDescriptor, WorkspaceNode } from '@/types/protocol'
 
@@ -45,11 +45,11 @@ const lowerTab = ref<'files' | 'subagents'>('files')
     <!-- 品牌抬头 -->
     <div class="flex items-center justify-between border-b border-slate-800/80 px-4 py-3.5">
       <div class="flex items-center gap-2.5">
-        <div
-          class="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-cyan-400 via-violet-500 to-fuchsia-500 shadow-[0_0_20px_-4px_rgba(168,85,247,0.8)]"
-        >
-          <Sparkles class="h-4 w-4 text-white" />
-        </div>
+        <img
+          :src="orionLogo"
+          alt="ORION Logo"
+          class="h-9 w-9 shrink-0 object-contain drop-shadow-[0_0_12px_rgba(168,85,247,0.45)]"
+        />
         <div>
           <div class="text-aurora text-sm font-bold tracking-wide">ORION CODER</div>
           <div class="text-[10px] tracking-wider text-slate-400 uppercase">Pydantic AI Studio</div>

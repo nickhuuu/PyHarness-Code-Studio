@@ -5,10 +5,10 @@ import {
   Bot,
   Cpu,
   ShieldCheck,
-  Sparkles,
   User,
   Zap,
 } from 'lucide-vue-next'
+import orionLogo from '@/assets/oclogo_dark.svg'
 import ApprovalCard from '@/components/ApprovalCard.vue'
 import SubagentCard from '@/components/SubagentCard.vue'
 import ThinkingBlock from '@/components/ThinkingBlock.vue'
@@ -64,11 +64,11 @@ function visibleTools(msg: ChatMessageRecord) {
         v-if="messages.length === 0"
         class="flex flex-col items-center justify-center py-14 text-center"
       >
-        <div
-          class="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-cyan-400 via-violet-500 to-fuchsia-500 shadow-[0_0_45px_-6px_rgba(168,85,247,0.85)]"
-        >
-          <Sparkles class="h-8 w-8 text-white" />
-        </div>
+        <img
+          :src="orionLogo"
+          alt="ORION Logo"
+          class="mb-5 h-16 w-16 object-contain drop-shadow-[0_0_28px_rgba(168,85,247,0.65)]"
+        />
         <h1 class="text-aurora mb-2 text-2xl font-bold tracking-tight">
           ORION Coding Agent Workbench
         </h1>
