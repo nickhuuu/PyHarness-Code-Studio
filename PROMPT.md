@@ -1,106 +1,111 @@
 # One-Shot 工程复现提示词（PROMPT.md）
 
-> 以下内容为面向另一个 Coding Agent 的单轮（One-Shot）完整工程规范提示词，旨在仅通过这一轮消息即可高质量复现本仓库中的 **ORION Coder** 全栈应用。
+> 本文档是发给另一名 Coding Agent 的**单轮（One-Shot）完整工程指令**。除精确的技术契约外，重点阐明每项架构选择背后的**设计权衡、需求优先级、异常边界与行为验收标准**，确保接收者在单轮输入下做出一致且高水准的工程决策。
 
 ---
 
-你是一名资深全栈架构师与前端视觉工程师。请在本仓库中从零开始，严格采用 **TDD（测试驱动开发）** 与清晰的模块化结构，构建一个可在本地运行的 **Vue 3 + Pydantic AI（含 Pydantic AI Harness）Coding Agent Web 应用**，并保持完整的中文代码注释与语义化中文 Git 提交历史。
+你是一名资深全栈架构师与前端体验工程师。请在本仓库中从零开始，采用 **TDD（测试驱动开发）** 构建一个可本地运行的 **Vue 3 + FastAPI + Pydantic AI（及 Pydantic AI Harness）Coding Agent Web 应用**，并全程保持中文代码注释与语义化中文 Git 提交历史。
 
-## 1. 核心目标与架构铁律
+## 1. 需求优先级（严格按序收敛，禁止主次倒置）
 
-1. **后端轻量化，严格优先复用 SDK 原生能力**：
-   - 使用 Python `>=3.11`、FastAPI、`pydantic-ai`、`pydantic-ai-harness[coder]`。
-   - **禁止手写**文件读写工具、Shell 执行器、Skill 加载器、权限拦截器或 Subagent 调度框架；必须直接组合使用 SDK 原生组件：
-     - **模型与思考**：`OpenAIChatModel` + `DeepSeekProvider`（主推荐，面向 DeepSeek 开放平台）并支持回退 `OpenAIProvider` 兼容其他端点；`Thinking(effort=False | 'low' | 'medium' | 'high', summary=True)` 控制思考强度（对接 DeepSeek 官方端点时，开启思考自动路由 `deepseek-reasoner`，关闭思考路由 `deepseek-chat`，并在流式事件中透传实际生效的 `resolved_model`）。
-     - **工作区与切换**：`WindowsWorkspace(workspace_dir)`（Windows）与 `LocalWorkspace(workspace_dir)`（POSIX），支持在预置双演示目录（`demo-workspace/` 与 `demo-todo-app/`）以及任意合法本地目录间动态切换，并提供内置演示目录的 `git checkout/clean` 一键安全重置。
-     - **编程工具集**：`Coder(sub_agents=False, repo_context=True, caching=False)`。
-     - **执行模式与人工审批（含子 Agent 转发审批）**：`Permissions(mode='read-only')` 对应「编辑需审批」，`Permissions(mode='full')` 对应「全自动」；主 Agent 设 `output_type=[str, DeferredToolRequests]`，使用 `ModelMessagesTypeAdapter` 持久化 `all_messages()` 与原始 `DeferredToolRequests`。**关键要点**：`AgentRunner` 必须持有跨 HTTP 请求共享的 `InMemoryDeferredStateStore()` 传入 `SubAgents(..., forward_deferred_calls=True, deferred_state_store=...)`，暂停时通过 `delegated_requests()` 扁平化并提取 `agent_path`（标识来自哪个子 Agent 的审批），恢复时通过 `delegated_results()` 路由回子 Agent 上下文。
-     - **双源多文件 Skill 技能包**：`Skills([workspace_skills_dir, global_skills_dir], duplicate_names='keep_first', missing_directories='skip', read_files=True)`；每个 Skill 为完整技能包目录（`SKILL.md` + `scripts/*.py` 可执行脚本 + `references/*.md` 参考清单），支持网页热编辑并在下一轮对话即时生效。
-     - **可配置 Subagent 协作**：采用与 Harness `agent_folders` 同构的 Markdown + YAML Frontmatter 文件存储全局（`agents/*.md`）与工作区（`<workspace>/.agents/agents/*.md`）Subagent 定义，由 `SubagentService` 动态提供给 `AgentFactory` 构造 `SubAgent`（只读挂载 `FileSystem(read_only=True)`，可读写挂载 `FileSystem(read_only=False)` + `Shell()` 并通过 `shared_capabilities=[permissions]` 继承审批边界），同时通过 `SubAgents(event_stream_handler=...)` 与主事件流共享 `asyncio.Queue` 实时透传子 Agent 嵌套轨迹。
-     - **会话标题自动总结**：首轮对话完成后，使用关闭思考的轻量 Pydantic AI `Agent` 提炼不超过 14 字的简洁中文标题，持久化并通过 `session_title_updated` SSE 事件实时更新左侧历史会话列表（失败时静默回退首句截断，绝不阻塞主流程）。
-2. **安全边界与配置卫生**：
-   - 严禁在任何提交到 Git 的文件中硬编码 API 密钥；提供 `.env.example`（留空 `DEEPSEEK_API_KEY=`）并将 `.env`、虚拟环境、构建产物、运行期会话数据与 `*.tsbuildinfo` 加入 `.gitignore`。
-   - 所有工作区只读预览、Skill 及其附属文件读写、Subagent 读写必须做 `resolve()` + `relative_to(root)` 严格路径校验，拦截目录穿越。
-3. **开发流程与工程规范**：
-   - 按模块分阶段执行 TDD（后端 `pytest` + `FunctionModel(stream_function=...)` + `httpx.ASGITransport`；前端 `Vitest` + `@vue/test-utils`），测试通过且 `ruff check` / `vue-tsc --noEmit` / `vite build` 0 报错后再提交语义化中文 Git Commit。
+- **MUST（核心闭环，必须 100% 稳定交付）**：
+  1. 接入 DeepSeek 开放平台（`DeepSeekProvider` + `OpenAIChatModel`）并支持流式对话、思考过程折叠与思考强度切换（关闭 / 低 / 中 / 高）。
+  2. 基于 `pydantic-ai-harness` 复用文件读写、搜索与 Shell 工具，实现 **「编辑需审批」**（只读自动放行、写文件与命令挂起审批）与 **「全自动」**（工作区内自动读写）双模式切换。
+  3. 审批卡片展示文件 **Unified Diff** 或 Shell 命令，支持批准、批量批准、附带建议拒绝，并在跨 HTTP 请求后准确恢复执行。
+  4. 按 **Global / Workspace** 来源管理多文件 Skill 技能包（`SKILL.md` + `scripts/` + `references/`），支持预览、编辑保存与下一轮对话热生效。
+  5. 审批挂起或任务流式执行期间，前后端双重锁定工作区切换与重置（后端返回 `409 Conflict`），防止审批恢复落入错误目录。
+- **SHOULD（高价值工程闭环，核心通过后立即完成）**：
+  6. 复用底层 Git 实现工作区 **变更总览、文件级 Diff 与安全回滚**——回滚时必须保护用户在 Agent 介入前已有的未提交修改。
+  7. 基于原生 `SubAgents` 实现可配置 Subagent 协作与嵌套执行轨迹透视（含共享 `DeferredStateStore` 支持子 Agent 审批转发）。
+  8. 预置双演示工作区（`demo-workspace` / `demo-todo-app`）支持动态切换、一键重置与首轮自动总结会话标题。
+- **OPTIONAL（锦上添花，绝不挤占核心稳定性）**：
+  9. 代码块一键复制、智能吸底滚动与回底按钮、运行期临时填写 API Key（内存驻留不落盘）与 OpenAI 兼容端点回退。
 
 ---
 
-## 2. 仓库目录规划
+## 2. 核心架构决策与设计权衡（Why, Not Just What）
 
-```text
-.
-├── .gitignore
-├── .env.example
-├── README.md
-├── agents/                                # 全局可配置 Subagent（explorer.md / reviewer.md / test-writer.md）
-├── skills/global/                         # 全局多文件 Skill 技能包
-│   ├── code-review/                       # SKILL.md + scripts/static_audit.py (AST审计) + references/review_checklist.md
-│   └── tdd-workflow/                      # SKILL.md + scripts/run_tdd_gate.py + references/pytest_patterns.md
-├── demo-workspace/                        # 演示工作区 1：calculator.py（含演示缺陷）+ test_calculator.py + .agents/skills/demo-project-conventions/（含 scripts/verify_conventions.py）
-├── demo-todo-app/                         # 演示工作区 2：todo_store.py + test_todo_store.py + .agents/skills/todo-domain-rules/ + .agents/agents/domain-architect.md
-├── backend/
-│   ├── pyproject.toml
-│   ├── app/
-│   │   ├── main.py                        # create_app(app_settings) 工厂，注册双演示工作区预设与全部服务
-│   │   ├── config.py                      # AppSettings（DeepSeek 主配置 + OpenAI 回退 + 路径与测试隔离目录）
-│   │   ├── schemas.py                     # 完整 REST / SSE / 多文件 Skill / Subagent / Workspace 契约
-│   │   ├── agent/                         # factory.py / runner.py / diff_preview.py（兼容 old_text/new_text 与数组式 replacements）
-│   │   ├── services/                      # session_store.py / skill_service.py / subagent_service.py / workspace_service.py
-│   │   └── routers/                       # settings.py / workspace.py / skills.py / subagents.py / chat.py
-│   └── tests/                             # test_skill_service / test_subagent_service / test_workspace / test_agent_flow / test_api_routes
-└── frontend/
-    ├── package.json                       # Vue 3, Vite, TypeScript, Tailwind CSS v4, lucide-vue-next, markdown-it, highlight.js, vitest
-    ├── vite.config.ts                     # 显式绑定 host: '127.0.0.1', port: 5173，代理 /api 至 127.0.0.1:8000
-    └── src/
-        ├── types/protocol.ts
-        ├── utils/                         # sseParser.ts / diffParser.ts / markdown.ts（含代码块复制按钮）及测试
-        ├── api/client.ts
-        ├── composables/                   # useChatSession.ts（纯函数 applyStreamEvent）/ useSkills.ts（多文件）/ useWorkspace.ts
-        ├── styles/main.css                # 深色极客艳丽渐变设计系统
-        └── components/                    # SidebarNav / TopControlBar / MessageTimeline / ThinkingBlock / ToolCallCard / ApprovalCard / SubagentCard / SubagentModal / ChatComposer / SkillsManager / FileViewerModal / SettingsModal
-```
+在动手写代码前，先对齐以下 8 项不可妥协的设计理由，避免实现过程中偏离架构意图：
+
+| 决策点 | 选择方案 | 为什么这样设计（权衡与依据） |
+| --- | --- | --- |
+| **流式传输协议** | **SSE**（`POST` 返回 `text/event-stream`）而非 WebSocket | Agent 输出本质是「短指令上行 + 高吞吐单向下行流」；审批决策天然是独立的 `POST /approve` 事务。SSE 复用标准 HTTP 语义、无状态连接管理、穿透本地 Vite 代理与反向代理成本极低，且避免 WebSocket 心跳/断线重连状态机复杂度。 |
+| **审批挂起与恢复** | `DeferredToolRequests` + `DeferredToolResults` + 共享 `DeferredStateStore` | 用户审查 Diff 可能耗时数分钟，绝不能靠挂起一个长 HTTP 协程苦等审批。借助 Pydantic AI 原生延迟工具协议，在审批点优雅结束当前 HTTP 流并持久化消息历史，待用户决策后再发新请求续跑；对子 Agent 转发审批必须共享 `InMemoryDeferredStateStore` 并使用 `delegated_requests()`/`delegated_results()`，否则重建 Agent 实例后会丢失子上下文。 |
+| **双层消息持久化** | UI 展示记录（`ChatMessageRecord`）与 `ModelMessage` 历史分离存储 | `ModelMessage` 面向 LLM 协议（含工具调用 ID、reasoning_content、instruction delta），直接渲染会造成 UI 耦合与历史回放脆弱；前端需要聚合后的思考耗时、工具状态、审批 Diff 与合并后的 Subagent 嵌套树。双层存储让模型协议演进与界面展示完全解耦。 |
+| **Skill 覆盖策略** | **Workspace 优先覆盖 Global**（`duplicate_names='keep_first'`） | 全局 Skill 沉淀个人/团队通用方法论（如代码审查、TDD），而具体项目往往有定制规范。采用「局部覆盖全局 + 显式标注被覆盖状态」，既保留复用效率，又避免同名冲突崩溃。 |
+| **单元测试策略** | 使用 `FunctionModel(stream_function=...)` 而非真实 LLM | 真实 LLM 具备非确定性、网络抖动、计费成本与限流风险，无法作为 CI 确定性回归基线。`FunctionModel` 可精确编排「思考 → 只读 → 触发审批 → 批准/拒绝恢复 → 子 Agent 委派」全链路，在毫秒级稳定验证真实 Harness Capabilities。 |
+| **SDK 复用 vs 自研边界** | **能力层 100% 复用 SDK；编排/协议/安全层轻量自研** | 文件工具、Shell、仓库上下文、权限拦截、渐进式 Skills、SubAgents 调度与思考参数翻译全部交给 `pydantic-ai` 与 `pydantic-ai-harness`；自研代码严格聚焦于：SSE 事件归一化、审批前 Diff 预计算、路径穿越防御、工作区状态锁与 Git 安全回滚。 |
+| **深色极客渐变 UI 语义** | 暗夜低饱和基底（`#060812`）+ 高区分度功能语义色 | Coding Agent 单轮回复同时混杂推理链、多步只读/写工具、嵌套子 Agent 与高危审批，纯单色文本极易产生阅读疲劳。通过固定语义色编码（**霓虹紫=思考、电光青=只读、琥珀玫红=待审批、紫粉=Subagent、翡翠绿=全自动/新增行**），让用户 0.5 秒内即可定位需要人工介入的节点。 |
+| **变更审查与安全回滚** | 审批期锁定工作区 + Agent 运行前快照保护用户原改动 | 单次工具 Diff 只覆盖「改前审批」，缺乏「任务完成后的全局复盘」。复用底层 Git 提供任务级变更总览，并在每轮运行前记录用户已有的未提交文件快照——回滚时仅还原至 Agent 介入前状态、严禁触碰仅由用户修改的文件，避免 `git checkout` 误伤用户心血。 |
 
 ---
 
-## 3. 后端接口与 SSE 事件契约
+## 3. 推荐开发执行顺序
 
-### 3.1 REST 接口清单
-- `GET /api/health` → 健康检查。
-- `GET / PATCH /api/settings` → 脱敏密钥状态、Base URL、可选模型、当前工作区与预设列表、Skill 路径与实时 Subagent 名册；`PATCH` 仅更新运行期内存。
-- `GET /api/workspace/presets`、`POST /api/workspace/switch`（切换后原子同步 `WorkspaceService`、`SkillService`、`SubagentService`、`AgentRunner`）、`POST /api/workspace/reset`、`GET /api/workspace/tree`、`GET /api/workspace/file?path=...`。
-- `GET /api/skills`、`GET/PUT/DELETE /api/skills/{scope}/{slug}`、`POST /api/skills/{scope}`，以及附属文件接口 `GET/PUT/DELETE /api/skills/{scope}/{slug}/files`（支持创建/编辑 `scripts/*`、`references/*`）。
-- `GET /api/subagents`、`POST /api/subagents/{scope}`、`PATCH /api/subagents/{scope}/{name}`、`DELETE /api/subagents/{scope}/{name}`。
-- `GET/POST /api/sessions`、`GET/PATCH/DELETE /api/sessions/{id}`、`POST /api/sessions/{id}/messages`（SSE）、`POST /api/sessions/{id}/approve`（SSE 恢复）。
-
-### 3.2 SSE 事件模型（`event: <type>\ndata: <JSON>\n\n`）
-- `run_start`（含 `resolved_model`, `execution_mode`, `thinking_effort`, `is_resume`）
-- `thinking_delta` / `text_delta`
-- `tool_call_start` / `tool_call_delta` / `tool_result`（**注意**：`pydantic-ai >= 2.x` 中真实工具输出位于 `FunctionToolResultEvent.part.content`，需优先读取该字段并回退 `event.content`）
-- `subagent_start` / `subagent_event` / `subagent_end`
-- `approval_required`（包含 `diff_preview`、`command` 与 `agent_path`）
-- `session_title_updated`（首轮自动总结会话标题后推送）
-- `usage_update`（读取 `result.usage` 属性） / `run_end` / `error`
+1. **阶段 1 · SDK 契约探针**：创建虚拟环境安装 `pydantic-ai` 与 `pydantic-ai-harness[coder]`，先用最小脚本验证当前版本中 `Coder`、`Permissions`、`Skills`、`SubAgents`、`WindowsWorkspace/LocalWorkspace`、`FunctionToolResultEvent.part.content` 与 `delegated_requests` 的真实签名，消除 API 幻觉。
+2. **阶段 2 · 最小核心闭环（TDD）**：按「先写失败测试 → 最小实现 → Ruff/Vitest 绿灯 → 中文提交」节奏，打通 `SkillService` / `WorkspaceService` / `DiffPreview` → `AgentFactory` & `AgentRunner`（流式 + 审批挂起恢复）→ Vue 3 对话与审批卡片。
+3. **阶段 3 · 高阶闭环与视觉打磨**：依次补齐 P0 工作区锁定、P1 Git 变更总览与安全回滚、多文件 Skill 技能包（`scripts/*.py` + `references/*.md`）、可配置 Subagent、自动会话标题总结、CI 工作流与 `README.md`。
 
 ---
 
-## 4. 前端视觉系统与交互设计规范
+## 4. 关键架构与协议约束
 
-### 4.1 深色极客艳丽渐变风格
-- 暗夜黑曜石基底 `#060812` + 柔和电光青/霓虹紫/品红径向极光环境光 + 玻璃拟态卡片 + 发光细描边。
-- 语义色区分：思考块（霓虹紫）、只读工具（电光青）、修改工具与待审批卡片（琥珀金→玫红渐变发光框）、Subagent 卡片与子审批徽标（紫粉霓虹渐变）、全自动模式（翡翠绿→青）。
-- 排版：`Inter` 正文 + `JetBrains Mono` 代码/Diff/命令/Token 统计；代码块支持 `max-width: 100%` 横向滚动与头部「复制代码」一键复制反馈。
-
-### 4.2 核心交互要求
-1. **顶部单行控制栏**：分段切换「编辑需审批 / 全自动」、分段选择思考强度（关闭/低/中/高）、当前工作区徽标、模型下拉与 API 状态按钮。
-2. **左侧工作台导航**：顶部品牌 Logo + 新建会话；主视图切换（「对话工作台」/「Skills」）；历史会话列表（带待审批脉冲提醒与自动总结标题）；下半区支持在 **「工作区（预设下拉切换 + 自定义目录输入 + 一键重置演示区 + 文件树）」** 与 **「Subagents（新建/配置弹窗 + 启停状态 + 一键委派任务）」** 间切换。
-3. **对话流体验**：助手消息头显示实际生效的 `resolved_model · 思考档位 · 执行模式`；支持智能吸底滚动（上滑浏览历史时暂停自动滚动并浮现「回到底部」悬浮按钮）；挂起审批时展示红绿行号 Unified Diff 或 Shell 命令、`来自 Subagent @xxx` 徽标、拒绝反馈输入框，并锁定底部输入框直至审批完成。
-4. **多文件 Skills 技能包编辑器**：左侧按 Workspace（高优先级）与 Global 分组展示并标注覆盖关系与附属文件数量；右侧顶部展示 `SKILL.md` 与 `scripts/*`、`references/*` 文件切换条，支持双栏/源码/预览三种视图、`Ctrl+S` 保存、新建/删除附属脚本模板，以及「在对话中引用」一键回填对话。
+- **目录结构**：`backend/`（FastAPI + `app/{agent,services,routers}` + `tests/`）、`frontend/`（Vue 3 + Vite + TS + Tailwind v4 + Vitest）、`skills/global/`、`agents/`、`demo-workspace/`、`demo-todo-app/`、`.github/workflows/ci.yml`。
+- **REST 接口**：
+  - `/api/settings`（`GET/PATCH`）、`/api/sessions`（CRUD + `POST /{id}/messages` SSE + `POST /{id}/approve` SSE）；
+  - `/api/skills`（列表、`GET/PUT/POST/DELETE /{scope}/{slug}` 及附属文件 `/{scope}/{slug}/files`）；
+  - `/api/subagents`（`GET/POST/PATCH/DELETE`）；
+  - `/api/workspace`（`/presets`、`/switch`、`/reset`、`/tree`、`/file`、`/changes`、`/changes/diff`、`/changes/revert`）。
+- **SSE 事件集**：`run_start`（含 `resolved_model`）、`thinking_delta`、`text_delta`、`tool_call_start`、`tool_result`（优先读取 `FunctionToolResultEvent.part.content`）、`subagent_start`、`subagent_event`（连续 `thinking`/`text` 增量需合并防 JSON 膨胀）、`subagent_end`、`approval_required`（含 `diff_preview` 与 `agent_path`）、`session_title_updated`、`usage_update`（读取 `result.usage` 属性）、`run_end`、`error`。
+- **平台兼容硬约束**：
+  - Windows 下 `WindowsWorkspace` 需注入当前 `.venv` 目录到 `PATH`，使 `python`/`pytest` 开箱可用；
+  - Windows 启动 Uvicorn 禁止加 `--reload`（否则回退 `SelectorEventLoop` 导致异步 Shell 抛出空消息 `NotImplementedError`）；
+  - Vite 配置显式绑定 `host: '127.0.0.1', port: 5173`，确保 `127.0.0.1:5173` 在 Windows 稳定可访问。
 
 ---
 
-## 5. 验收标准
+## 5. 异常处理矩阵（必须全部显式兜底）
 
-1. **后端**：`pytest -v` 全部通过（覆盖多文件 Skill CRUD 与越界防护、Subagent 配置服务、工作区切换与 Diff 预览、`read-only` 审批批准/拒绝、`full_auto` 自动修改、Subagent 嵌套事件与跨请求转发审批恢复、自动会话标题总结、全 REST 路由），且 `ruff check app tests` 0 警告。
-2. **前端**：`pnpm test`（覆盖 SSE 跨分片解析、Diff 解析、Markdown 渲染、事件流状态机含 `resolved_model`、审批卡片含 `agent_path`）、`pnpm type-check` 与 `pnpm build` 全部 0 报错通过。
-3. **文档与交付**：`README.md` 简洁准确（含 Windows `py -m venv` 与 macOS/Linux 启动命令、DeepSeek `.env` 配置说明与推荐演示路线），Git 历史按真实开发阶段拆分为清晰中文提交且零密钥泄露。
+| 异常场景 | 预期后端行为 | 预期前端行为 |
+| --- | --- | --- |
+| **API Key 未配置或无效** | 拦截或捕获模型认证错误，返回带明确类型与中文提示的 `error` SSE 事件（严禁输出空白 `Agent 执行出错：`） | 顶部状态标橙色脉冲 + 输入区引导横幅，点击可打开设置弹窗临时填入 |
+| **网络异常 / 上游超时** | 捕获异常并记录日志栈，通过 `error` 事件优雅关闭 SSE 流且持久化已生成部分 | 解除流式锁定态，在对话底部展示清晰红色错误条，允许用户重试 |
+| **用户拒绝工具审批** | 通过 `ToolDenied(message=用户建议)` 恢复运行，将拒绝理由喂回模型，不修改目标文件 | 审批卡片原地转为「已拒绝」，Agent 根据建议调整后续方案 |
+| **用户主动中断 SSE** | 后端感知连接关闭并取消生产者协程，保存当前已落盘状态 | 点击「停止生成」触发 `AbortController.abort()`，立即释放输入区 |
+| **文件不存在 / 路径穿越** | 所有路径操作统一 `resolve()` + `relative_to(root)` 校验，越界或不存在返回 `400/404` 中文提示 | 友好提示错误，绝不泄露宿主机工作区外路径或敏感文件 |
+| **审批期或执行期切换/重置工作区** | 检测到活跃运行或任意会话存在 `pending_approvals`，直接返回 `409 Conflict` | 工作区下拉框与重置按钮置灰锁定，显示「执行中或待审批，已锁定工作区切换」 |
+
+---
+
+## 6. 行为验收场景（Given-When-Then）
+
+1. **审批流与 Diff 闭环**：
+   - **Given** 会话处于「编辑需审批」模式，活跃工作区为 `demo-workspace`；
+   - **When** 用户要求修复 `calculator.py` 中的折扣计算缺陷；
+   - **Then** Agent 自动完成 `read_file`，在调用 `edit_file` 时暂停并推送含红绿 Unified Diff 的审批卡片（磁盘文件尚未改动）；用户点击「批准执行」后文件成功更新并返回最终总结。
+2. **拒绝审批与状态一致锁定**：
+   - **Given** 上述 `edit_file` 正处于待审批挂起状态；
+   - **When** 用户尝试调用 `/api/workspace/switch` 切换至 `demo-todo-app`；
+   - **Then** 后端拒绝并返回 `409 Conflict`；随后用户在审批卡填写拒绝建议并点击「拒绝」，原文件保持不变，工作区切换锁自动解除。
+3. **Git 变更总览与用户原修改保护回滚**：
+   - **Given** 用户在 Agent 运行前已对 `calculator.py` 做了未提交注释修改，并对 `notes.txt` 写了本地草稿；
+   - **When** Agent 在 `calculator.py` 上新增修复后，用户点击「安全回滚本次 Agent 变更」；
+   - **Then** `calculator.py` 精准恢复为含用户原注释的运行前快照，且 `notes.txt` 完全不受影响；尝试单独回滚 `notes.txt` 会被后端安全拦截。
+4. **多工作区与双源 Skill 热更新**：
+   - **Given** 用户在 Skills 面板编辑 `code-review/SKILL.md` 或 `scripts/static_audit.py` 并保存；
+   - **When** 切换工作区 `demo-workspace` ↔ `demo-todo-app`；
+   - **Then** Workspace 专属 Skill 随目录动态切换，Global Skill 保持共享且标注覆盖状态，编辑内容在下一轮对话零重启生效。
+5. **Subagent 协作与转发审批**：
+   - **Given** 已启用 `@explorer`、`@reviewer` 与 `@self`；
+   - **When** 主 Agent 调用 `delegate_task` 委派 `@self` 在审批模式下修改文件；
+   - **Then** 对话流实时渲染嵌套 Subagent 卡片与内部工具轨迹，并弹出标注 `来自 Subagent @self` 的审批卡，批准后跨请求恢复子 Agent 完成落盘。
+
+---
+
+## 7. 交付前自检清单
+
+- [ ] **启动验证**：按 `README.md` 独立启动后端（`8000`）与前端（`5173`），确认 `/api/health` 返回 `200 OK`，控制台 0 报错。
+- [ ] **自动化测试与 CI**：后端 `pytest -v` 与 `ruff check app tests` 全部通过；前端 `pnpm test`、`pnpm type-check`、`pnpm build` 全部通过；GitHub Actions CI 配置有效。
+- [ ] **演示环境洁净**：清理运行期 `backend/data/sessions/`、`.pydantic-ai-harness/` 与缓存文件，确保演示目录处于初始待修复状态。
+- [ ] **文档一致性**：`README.md` 包含真实产品静态截图、CI Badge、精准架构图与跨平台启动指令。
+- [ ] **密钥零泄露**：扫描全量 Git 历史确认无任何真实 API Key，`.env` 在 `.gitignore` 中被严格忽略。
