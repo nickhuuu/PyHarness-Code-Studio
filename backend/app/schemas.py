@@ -267,3 +267,40 @@ class WorkspaceFileContent(BaseModel):
     content: str
     size: int
     language: str
+
+
+class GitFileChangeItem(BaseModel):
+    """工作区单个文件的 Git 变更摘要。"""
+
+    path: str
+    status: Literal["modified", "added", "deleted", "untracked"]
+    additions: int = 0
+    deletions: int = 0
+    agent_modified: bool = False
+    had_user_edits_before_agent: bool = False
+    safe_to_revert: bool = False
+
+
+class GitFileDiffResponse(BaseModel):
+    """工作区单个文件的 Unified Diff 详情。"""
+
+    path: str
+    status: Literal["modified", "added", "deleted", "untracked"]
+    diff: str
+    agent_modified: bool = False
+    had_user_edits_before_agent: bool = False
+    safe_to_revert: bool = False
+
+
+class RevertChangeRequest(BaseModel):
+    """安全回滚请求体：指定单个文件路径，或批量回滚仅由 Agent 修改的文件。"""
+
+    path: str | None = None
+    scope: Literal["file", "agent_only"] = "file"
+
+
+class RevertChangeResponse(BaseModel):
+    """安全回滚执行结果。"""
+
+    reverted_files: list[str] = Field(default_factory=list)
+    remaining_changes: list[GitFileChangeItem] = Field(default_factory=list)

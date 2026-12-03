@@ -12,6 +12,7 @@ from app.agent.runner import AgentRunner
 from app.config import PROJECT_ROOT, AppSettings
 from app.config import settings as default_settings
 from app.routers import chat, settings, skills, subagents, workspace
+from app.services.git_change_service import GitChangeService
 from app.services.session_store import SessionStore
 from app.services.skill_service import SkillService
 from app.services.subagent_service import SubagentService
@@ -86,11 +87,13 @@ def create_app(app_settings: AppSettings | None = None) -> FastAPI:
         project_root=PROJECT_ROOT,
         presets=presets,
     )
+    git_change_service = GitChangeService(cfg.workspace_path)
     agent_runner = AgentRunner(
         workspace_dir=cfg.workspace_path,
         global_skills_dir=cfg.global_skills_path,
         session_store=session_store,
         subagent_service=subagent_service,
+        git_change_service=git_change_service,
         app_settings=cfg,
     )
 
@@ -99,6 +102,7 @@ def create_app(app_settings: AppSettings | None = None) -> FastAPI:
     app.state.skill_service = skill_service
     app.state.subagent_service = subagent_service
     app.state.workspace_service = workspace_service
+    app.state.git_change_service = git_change_service
     app.state.agent_runner = agent_runner
 
     app.include_router(settings.router)

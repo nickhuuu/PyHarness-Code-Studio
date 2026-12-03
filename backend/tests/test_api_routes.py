@@ -9,6 +9,7 @@ from httpx import ASGITransport, AsyncClient
 
 from app.config import AppSettings
 from app.main import create_app
+from app.schemas import PendingApprovalItem
 
 
 @pytest.mark.asyncio
@@ -106,3 +107,33 @@ async def test_settings_workspace_and_skills_endpoints(tmp_path: Path) -> None:
         ws_slugs = [s["slug"] for s in skills2_res.json() if s["scope"] == "workspace"]
         assert "ws2-only" in ws_slugs
         assert "unit-test-rule" not in ws_slugs
+
+        # 6. P0 状态一致性：存在待审批任务时，切换或重置工作区必须返回 409 Conflict
+        stored = app.state.session_store.get(sess_id)
+        stored.pending_approvals = [
+            PendingApprovalItem(
+                tool_call_id="pending_lock_1",
+                tool_name="edit_file",
+                args={"path": "todo.py"},
+                category="file_edit",
+            )
+        ]
+        app.state.session_store.save(stored)
+
+        blocked_switch = await client.post(
+            "/api/workspace/switch",
+            json={"custom_path": str(workspace)},
+        )
+        assert blocked_switch.status_code == 409
+
+        blocked_reset = await client.post("/api/workspace/reset")
+        assert blocked_reset.status_code == 409
+
+        # 清空待审批后应恢复允许切换
+        stored.pending_approvals = []
+        app.state.session_store.save(stored)
+        unblocked_switch = await client.post(
+            "/api/workspace/switch",
+            json={"custom_path": str(workspace)},
+        )
+        assert unblocked_switch.status_code == 200

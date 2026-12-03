@@ -168,6 +168,10 @@ class SessionStore:
         ordered = sorted(self._cache.values(), key=lambda s: s.updated_at, reverse=True)
         return [s.to_summary() for s in ordered]
 
+    def has_any_pending_approval(self) -> bool:
+        """检查是否存在尚未完成审批的挂起会话，用于工作区切换一致性保护。"""
+        return any(len(s.pending_approvals) > 0 for s in self._cache.values())
+
     def get(self, session_id: str) -> StoredSession:
         """获取指定会话对象，不存在时抛出 SessionNotFoundError。"""
         session = self._cache.get(session_id)

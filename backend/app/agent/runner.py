@@ -45,6 +45,7 @@ from app.agent.diff_preview import build_tool_diff_preview
 from app.agent.factory import build_coding_agent, resolve_model
 from app.config import AppSettings, ExecutionMode, ThinkingEffort
 from app.schemas import ChatMessageRecord, PendingApprovalItem
+from app.services.git_change_service import GitChangeService
 from app.services.session_store import SessionStore, StoredSession
 from app.services.subagent_service import SubagentService
 
@@ -131,6 +132,7 @@ class AgentRunner:
         global_skills_dir: Path,
         session_store: SessionStore,
         subagent_service: SubagentService | None = None,
+        git_change_service: GitChangeService | None = None,
         app_settings: AppSettings | None = None,
         model_override: Model | None = None,
     ) -> None:
@@ -138,10 +140,18 @@ class AgentRunner:
         self._global_skills_dir = global_skills_dir.resolve()
         self._session_store = session_store
         self._subagent_service = subagent_service
+        self._git_change_service = git_change_service
         self._settings = app_settings
         self._model_override = model_override
         # 跨 HTTP 请求共享的子 Agent 审批挂起状态存储（确保 forward_deferred_calls 可正确恢复）
         self._deferred_state_store = InMemoryDeferredStateStore()
+        # 正在执行中的会话集合，用于在执行期间锁定工作区切换与重置
+        self._active_runs: set[str] = set()
+
+    @property
+    def is_busy(self) -> bool:
+        """返回当前是否存在正在执行的 Agent 流式任务。"""
+        return len(self._active_runs) > 0
 
     def set_workspace_dir(self, workspace_dir: Path) -> None:
         """动态切换活跃工作区目录，立即作用于下一轮 Agent 运行。"""
@@ -355,6 +365,9 @@ class AgentRunner:
 
         async def _producer() -> None:
             nonlocal thinking_started_at
+            self._active_runs.add(session.id)
+            if self._git_change_service is not None:
+                self._git_change_service.capture_pre_run_snapshot()
             await queue.put(
                 {
                     "type": "run_start",
@@ -416,6 +429,9 @@ class AgentRunner:
                 logger.exception("Agent 流式执行异常")
                 await queue.put({"type": "error", "message": _format_run_error(exc)})
             finally:
+                self._active_runs.discard(session.id)
+                if self._git_change_service is not None:
+                    self._git_change_service.sync_agent_touches_after_run()
                 if thinking_started_at is not None:
                     assistant_record.thinking_ms += int(
                         (time.perf_counter() - thinking_started_at) * 1000
@@ -692,6 +708,12 @@ class AgentRunner:
                 record["output"] = output_text[:4000]
                 if record.get("status") != "denied":
                     record["status"] = "completed"
+                    if (
+                        self._git_change_service is not None
+                        and tool_name in {"edit_file", "write_file"}
+                        and isinstance(record.get("args", {}).get("path"), str)
+                    ):
+                        self._git_change_service.record_agent_touch(record["args"]["path"])
 
             await queue.put(
                 {
