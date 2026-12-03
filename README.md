@@ -94,10 +94,12 @@ GLOBAL_SKILLS_DIR=./skills/global
 
 ```powershell
 cd backend
-python -m venv .venv
+py -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 .\.venv\Scripts\uvicorn.exe app.main:app --reload --host 127.0.0.1 --port 8000
 ```
+
+> 提示：若已直接配置了 `python` 命令，也可使用 `python -m venv .venv`；请保持该终端窗口运行，不要关闭。
 
 **macOS / Linux：**
 
