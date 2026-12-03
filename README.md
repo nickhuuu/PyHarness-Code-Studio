@@ -1,6 +1,7 @@
 <div align="center">
-  <h1><img src="./docs/readme/orion-coder-hero.jpg" alt="ORION Coder · Local AI Coding Workspace" width="100%" /></h1>
-  <p><strong>在本地工作区与 AI 一起写代码，先审改动，再执行，最后用 Git 复查。</strong></p>
+  <p><img src="./docs/readme/orion-coder-hero.jpg" alt="ORION Coder · Local AI Coding Workspace" width="100%" /></p>
+  <h1>ORION Coder</h1>
+  <p><strong>本地 AI 编程工作台，支持 Diff 审批与 Git 回滚。</strong></p>
   <p>
     <a href="https://github.com/nickhuuu/PyHarness-Code-Studio/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/nickhuuu/PyHarness-Code-Studio/actions/workflows/ci.yml/badge.svg?branch=main" alt="main 分支的 CI 状态" height="22" /></a>
     <a href="./backend/pyproject.toml"><img src="./docs/readme/badge-python.svg" alt="Python 3.11+" height="22" /></a>
@@ -17,7 +18,7 @@
 
 ## 工作台预览
 
-**ORION Coder** 是一个在本机运行的 AI 编程工作台，基于 **Vue 3、FastAPI 和 Pydantic AI Harness**。你可以在同一个页面查看 Agent 的流式输出、审阅待执行的操作、跟踪 Subagent，最后检查任务留下的 Git 变更。
+在同一个工作台跟踪 Agent 的流式输出、审阅待执行的操作、查看 Subagent 轨迹与 Git 变更。
 
 ![ORION Coder 工作台，左侧是文件树，主区展示流式对话、Subagent 轨迹和待审批的 Unified Diff](./docs/screenshots/workbench-approval-diff.png)
 
@@ -31,7 +32,7 @@
 
 准备 **Git、Python 3.11+**（推荐 3.12）、**Node.js 20+、pnpm** 和一个 [DeepSeek API Key](https://platform.deepseek.com/)。
 
-### 1. 下载仓库并配置模型
+### 1. 下载与配置
 
 ```shell
 git clone https://github.com/nickhuuu/PyHarness-Code-Studio.git
@@ -53,7 +54,7 @@ py -m venv .venv
 
 > Windows 上请按上面的命令启动。`--reload` 会使异步 Shell 工具遇到 `NotImplementedError`。
 
-#### macOS / Linux 启动命令
+**macOS / Linux**
 
 ```bash
 cd backend
@@ -76,21 +77,23 @@ pnpm dev
 
 ## 功能演示
 
-在 `demo-workspace` 选择 **「编辑需审批」**，点击 **「修复演示项目 Bug 并跑测试」**。审批后，打开 **「变更」** 查看 `calculator.py` 的 Diff，再用 **「回滚 Agent」** 撤销本轮修改。切换到 `demo-todo-app`，可对照两个工作区的 Skills 和 Subagents。
+1. 在 `demo-workspace` 选择 **「编辑需审批」**，点击 **「修复演示项目 Bug 并跑测试」**。
+2. 审批后，打开 **「变更」** 查看 `calculator.py` 的 Diff，再用 **「回滚 Agent」** 撤销本轮修改。
+3. 切换到 `demo-todo-app`，对照两个工作区的 Skills 和 Subagents。
 
-### 🧰 多文件 Skills · 管理全局与工作区技能包
+### 🧰 多文件 Skills
 
 在双栏编辑器中管理 `SKILL.md`、`scripts/` 和 `references/`。工作区同名 Skill 优先于全局版本，`Ctrl+S` 保存后可在下一轮对话中引用。
 
 ![Skills 双栏编辑器，左侧按 Global 与 Workspace 分组，右侧展示技能包文件](./docs/screenshots/skills-package-editor.png)
 
-### 🤝 Subagent 协作 · 配置角色、权限与委派
+### 🤝 Subagent 协作
 
 通过 Markdown 定义全局或工作区 Subagent。在工作台调整提示词、读写权限与启停状态，委派后可在对话中查看嵌套执行轨迹和转发的审批请求。
 
 ![Subagent 配置面板，展示提示词、权限和启用选项](./docs/screenshots/subagents-config-studio.png)
 
-### 🔍 Git 变更审查 · 文件级 Diff 与回滚
+### 🔍 Git 变更审查
 
 「变更」面板汇总修改和新增文件。回滚前可查看影响范围，系统用任务开始前的快照保护已有的未提交修改。
 
@@ -116,16 +119,18 @@ flowchart TD
 
 ## 开发与测试
 
+### 测试与构建
+
 [GitHub Actions CI](./.github/workflows/ci.yml) 在推送到 `main` 或提交面向 `main` 的 Pull Request 时，运行后端测试和 Ruff，以及前端测试、类型检查和生产构建。
 
-在 `backend/` 中激活上面创建的 Python 虚拟环境，然后执行以下命令。
+进入 `backend/` 并激活虚拟环境后，运行后端检查。
 
 ```shell
 python -m pytest -v
 python -m ruff check app tests
 ```
 
-在 `frontend/` 中执行以下命令。
+在 `frontend/` 中运行前端检查。
 
 ```shell
 pnpm test
