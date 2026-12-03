@@ -7,15 +7,26 @@ import MessageTimeline from '@/components/MessageTimeline.vue'
 import SettingsModal from '@/components/SettingsModal.vue'
 import SidebarNav from '@/components/SidebarNav.vue'
 import SkillsManager from '@/components/SkillsManager.vue'
+import SubagentModal from '@/components/SubagentModal.vue'
 import TopControlBar from '@/components/TopControlBar.vue'
 import { useChatSession } from '@/composables/useChatSession'
 import { useSkills } from '@/composables/useSkills'
 import { useWorkspace } from '@/composables/useWorkspace'
-import type { ExecutionMode, SettingsStatus, ThinkingEffort } from '@/types/protocol'
+import type {
+  ExecutionMode,
+  SettingsStatus,
+  SubagentDescriptor,
+  ThinkingEffort,
+} from '@/types/protocol'
 
 const activeView = ref<'chat' | 'skills'>('chat')
 const settings = ref<SettingsStatus | null>(null)
 const showSettingsModal = ref(false)
+const showSubagentModal = ref(false)
+const editingSubagent = ref<SubagentDescriptor | null>(null)
+const busyWorkspace = ref(false)
+const prefillPrompt = ref('')
+const bannerNotice = ref<string | null>(null)
 const initError = ref<string | null>(null)
 
 const workspace = useWorkspace()
@@ -23,6 +34,13 @@ const skills = useSkills()
 const chat = useChatSession(() => {
   void workspace.refreshTree()
 })
+
+function flashNotice(text: string) {
+  bannerNotice.value = text
+  setTimeout(() => {
+    if (bannerNotice.value === text) bannerNotice.value = null
+  }, 3200)
+}
 
 async function bootstrap() {
   initError.value = null
@@ -57,6 +75,106 @@ async function handleSaveSettings(payload: {
   }
 }
 
+async function handleSwitchWorkspace(payload: { preset_id?: string; custom_path?: string }) {
+  busyWorkspace.value = true
+  initError.value = null
+  try {
+    settings.value = await apiClient.switchWorkspace(payload)
+    await Promise.all([workspace.refreshTree(), skills.refreshSkills(true)])
+    flashNotice(`已切换工作区至 ${settings.value.workspace_name}，Workspace Skills 与 Subagents 已同步`)
+  } catch (err) {
+    initError.value = (err as Error).message
+  } finally {
+    busyWorkspace.value = false
+  }
+}
+
+async function handleResetWorkspace() {
+  busyWorkspace.value = true
+  initError.value = null
+  try {
+    await apiClient.resetWorkspace()
+    await Promise.all([workspace.refreshTree(), skills.refreshSkills()])
+    flashNotice(`已将演示工作区 ${settings.value?.workspace_name ?? ''} 重置为初始状态`)
+  } catch (err) {
+    initError.value = (err as Error).message
+  } finally {
+    busyWorkspace.value = false
+  }
+}
+
+function handleDelegateSubagent(agentName: string) {
+  prefillPrompt.value = `请通过 delegate_task 委派子 Agent @${agentName} 执行以下任务：`
+  activeView.value = 'chat'
+}
+
+function handleUseSkillInChat(skillName: string) {
+  prefillPrompt.value = `请先加载并严格遵循 Skill「${skillName}」（如有附属脚本或参考模板请一并使用），帮我处理当前工作区任务：`
+  activeView.value = 'chat'
+}
+
+function openCreateSubagent() {
+  editingSubagent.value = null
+  showSubagentModal.value = true
+}
+
+function openEditSubagent(agent: SubagentDescriptor) {
+  editingSubagent.value = agent
+  showSubagentModal.value = true
+}
+
+async function handleCreateSubagent(
+  scope: 'global' | 'workspace',
+  payload: {
+    name: string
+    title: string
+    role: string
+    description: string
+    readonly: boolean
+    enabled: boolean
+    instructions: string
+  },
+) {
+  try {
+    await apiClient.createSubagent(scope, payload)
+    settings.value = await apiClient.getSettings()
+    flashNotice(`已创建自定义 Subagent @${payload.name}`)
+  } catch (err) {
+    initError.value = (err as Error).message
+  }
+}
+
+async function handleUpdateSubagent(
+  scope: 'global' | 'workspace' | 'builtin',
+  name: string,
+  payload: {
+    title?: string
+    role?: string
+    description?: string
+    readonly?: boolean
+    enabled?: boolean
+    instructions?: string
+  },
+) {
+  try {
+    await apiClient.updateSubagent(scope, name, payload)
+    settings.value = await apiClient.getSettings()
+    flashNotice(`已更新 Subagent @${name} 配置，下一轮对话即时生效`)
+  } catch (err) {
+    initError.value = (err as Error).message
+  }
+}
+
+async function handleDeleteSubagent(scope: 'global' | 'workspace', name: string) {
+  try {
+    await apiClient.deleteSubagent(scope, name)
+    settings.value = await apiClient.getSettings()
+    flashNotice(`已删除 Subagent @${name}`)
+  } catch (err) {
+    initError.value = (err as Error).message
+  }
+}
+
 onMounted(() => {
   void bootstrap()
 })
@@ -70,13 +188,24 @@ onMounted(() => {
       :sessions="chat.sessions.value"
       :active-session-id="chat.activeSession.value?.id ?? null"
       :workspace-tree="workspace.tree.value"
+      :workspace-name="settings?.workspace_name ?? 'demo-workspace'"
+      :workspace-dir="settings?.workspace_dir ?? ''"
+      :workspace-presets="settings?.workspace_presets ?? []"
+      :workspace-resettable="settings?.workspace_resettable ?? false"
       :subagents="settings?.subagents ?? []"
       :skill-count="skills.skills.value.length"
+      :busy-workspace="busyWorkspace"
       @create-session="handleCreateSession"
       @select-session="chat.selectSession"
       @delete-session="(id) => chat.deleteSession(id, settings?.default_model ?? 'deepseek-chat')"
       @open-file="workspace.openFile"
       @refresh-tree="workspace.refreshTree"
+      @switch-workspace-preset="(presetId) => handleSwitchWorkspace({ preset_id: presetId })"
+      @switch-workspace-custom="(customPath) => handleSwitchWorkspace({ custom_path: customPath })"
+      @reset-workspace="handleResetWorkspace"
+      @delegate-subagent="handleDelegateSubagent"
+      @edit-subagent="openEditSubagent"
+      @create-subagent="openCreateSubagent"
     />
 
     <!-- 右侧主工作区 -->
@@ -93,12 +222,18 @@ onMounted(() => {
         @open-settings="showSettingsModal = true"
       />
 
-      <!-- 后端连接异常横幅 -->
+      <!-- 后端连接异常或操作反馈横幅 -->
       <div
         v-if="initError"
-        class="border-b border-rose-500/40 bg-rose-950/60 px-5 py-2.5 text-xs text-rose-200"
+        class="border-b border-rose-500/40 bg-rose-950/60 px-5 py-2 text-xs text-rose-200"
       >
         {{ initError }}
+      </div>
+      <div
+        v-else-if="bannerNotice"
+        class="border-b border-emerald-500/35 bg-emerald-950/45 px-5 py-2 text-xs text-emerald-200"
+      >
+        {{ bannerNotice }}
       </div>
 
       <!-- 主内容区：对话工作台 -->
@@ -115,27 +250,36 @@ onMounted(() => {
           :is-streaming="chat.isStreaming.value"
           :has-pending-approval="chat.pendingApprovals.value.length > 0"
           :api-key-configured="settings?.api_key_configured ?? true"
+          :workspace-name="settings?.workspace_name"
+          :prefill-text="prefillPrompt"
+          @consumed-prefill="prefillPrompt = ''"
           @send="chat.sendMessage"
           @stop="chat.stopStreaming"
           @open-settings="showSettingsModal = true"
         />
       </template>
 
-      <!-- 主内容区：Skills 管理视图 -->
+      <!-- 主内容区：多文件 Skills 技能包管理视图 -->
       <SkillsManager
         v-else
         v-model:draft-content="skills.draftContent.value"
         :workspace-skills="skills.workspaceSkills.value"
         :global-skills="skills.globalSkills.value"
         :selected-skill="skills.selectedSkill.value"
+        :active-file-path="skills.activeFilePath.value"
+        :active-file-language="skills.activeFileLanguage.value"
         :is-dirty="skills.isDirty.value"
         :saving="skills.saving.value"
         :error="skills.error.value"
         :save-notice="skills.saveSuccessNotice.value"
         @select="skills.selectSkill"
+        @select-file="skills.selectSkillFile"
         @save="skills.saveCurrentSkill"
         @create="skills.createSkill"
+        @create-extra-file="skills.createExtraFile"
+        @delete-extra-file="skills.deleteExtraFile"
         @delete="skills.deleteCurrentSkill"
+        @use-in-chat="handleUseSkillInChat"
       />
     </main>
 
@@ -148,6 +292,16 @@ onMounted(() => {
       :settings="settings"
       @close="showSettingsModal = false"
       @save="handleSaveSettings"
+    />
+
+    <!-- Subagent 新建与配置弹窗 -->
+    <SubagentModal
+      :visible="showSubagentModal"
+      :editing="editingSubagent"
+      @close="showSubagentModal = false"
+      @create="handleCreateSubagent"
+      @update="handleUpdateSubagent"
+      @delete="handleDeleteSubagent"
     />
   </div>
 </template>

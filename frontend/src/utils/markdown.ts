@@ -2,7 +2,7 @@ import MarkdownIt from 'markdown-it'
 import hljs from 'highlight.js'
 
 /**
- * 统一的 Markdown 渲染引擎：内置 highlight.js 语法高亮与安全转义。
+ * 统一的 Markdown 渲染引擎：内置 highlight.js 语法高亮、一键复制按钮与安全转义。
  */
 const md = new MarkdownIt({
   html: false,
@@ -17,7 +17,10 @@ const md = new MarkdownIt({
     const label = safeLang || 'code'
     return (
       `<div class="code-block-shell">` +
-      `<div class="code-block-header"><span>${label}</span></div>` +
+      `<div class="code-block-header">` +
+      `<span>${label}</span>` +
+      `<button type="button" class="copy-code-btn">复制代码</button>` +
+      `</div>` +
       `<pre class="hljs"><code class="language-${label}">${highlighted}</code></pre>` +
       `</div>`
     )

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
 import {
+  Bot,
   Check,
   CheckCheck,
   FilePenLine,
@@ -120,10 +121,17 @@ function decideSingle(item: PendingApprovalItem, approved: boolean) {
         <div
           class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/90 bg-slate-900/70 px-3.5 py-2"
         >
-          <div class="flex items-center gap-2 text-xs">
+          <div class="flex flex-wrap items-center gap-2 text-xs">
             <Terminal v-if="item.category === 'shell'" class="h-4 w-4 text-fuchsia-400" />
             <FilePenLine v-else class="h-4 w-4 text-amber-400" />
             <span class="font-mono-code font-semibold text-slate-100">{{ item.tool_name }}</span>
+            <span
+              v-if="item.agent_path && item.agent_path.length > 0"
+              class="flex items-center gap-1 rounded-full border border-fuchsia-400/45 bg-fuchsia-500/20 px-2 py-0.5 text-[10px] font-medium text-fuchsia-200"
+            >
+              <Bot class="h-3 w-3" />
+              来自 Subagent @{{ item.agent_path.join(' → @') }}
+            </span>
             <span
               v-if="item.target_path"
               class="font-mono-code rounded bg-amber-500/15 px-2 py-0.5 text-[11px] text-amber-200"

@@ -21,6 +21,16 @@ describe('applyStreamEvent（流式事件状态机归约）', () => {
   it('能够拼接思考流、正文流、工具状态以及审批挂起', () => {
     const msg = createBlankAssistant()
 
+    applyStreamEvent(msg, {
+      type: 'run_start',
+      session_id: 's-1',
+      message_id: 'msg-1',
+      execution_mode: 'approve_edits',
+      thinking_effort: 'high',
+      model: 'deepseek-chat',
+      resolved_model: 'deepseek-reasoner',
+      is_resume: false,
+    })
     applyStreamEvent(msg, { type: 'thinking_delta', delta: '分析代码...' })
     applyStreamEvent(msg, {
       type: 'tool_call_start',
@@ -40,10 +50,12 @@ describe('applyStreamEvent（流式事件状态机归约）', () => {
           diff_preview: '--- a/calculator.py\n+++ b/calculator.py\n-a\n+b',
           target_path: 'calculator.py',
           command: null,
+          agent_path: [],
         },
       ],
     })
 
+    expect(msg.resolved_model).toBe('deepseek-reasoner')
     expect(msg.thinking).toBe('分析代码...')
     expect(msg.tool_calls[0].status).toBe('awaiting_approval')
     expect(res.pendingApprovals).toHaveLength(1)

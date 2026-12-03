@@ -16,6 +16,7 @@ describe('ApprovalCard（工具审批交互组件）', () => {
             diff_preview: '--- a/calculator.py\n+++ b/calculator.py\n@@ -1,1 +1,1 @@\n-old\n+new',
             target_path: 'calculator.py',
             command: null,
+            agent_path: ['self'],
           },
         ],
       },
@@ -23,6 +24,7 @@ describe('ApprovalCard（工具审批交互组件）', () => {
 
     expect(wrapper.text()).toContain('calculator.py')
     expect(wrapper.text()).toContain('+new')
+    expect(wrapper.text()).toContain('来自 Subagent @self')
 
     await wrapper.find('input[type="text"]').setValue('请先补充注释再修改')
     const denyButton = wrapper.findAll('button').find((b) => b.text().includes('拒绝'))

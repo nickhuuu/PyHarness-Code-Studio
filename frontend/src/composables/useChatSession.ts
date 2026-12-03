@@ -24,6 +24,14 @@ export function applyStreamEvent(
   shouldRefreshWorkspace?: boolean
 } {
   switch (event.type) {
+    case 'run_start':
+      if (event.resolved_model) {
+        assistant.resolved_model = event.resolved_model
+      }
+      assistant.execution_mode = event.execution_mode
+      assistant.thinking_effort = event.thinking_effort
+      return {}
+
     case 'thinking_delta':
       assistant.thinking += event.delta
       return {}
@@ -251,6 +259,11 @@ export function useChatSession(onWorkspaceMutated?: () => void) {
           if (evt.type === 'text_delta' && thinkingStart.value !== null) {
             reactiveAssistant.thinking_ms += Math.round(performance.now() - thinkingStart.value)
             thinkingStart.value = null
+          }
+          if (evt.type === 'session_title_updated') {
+            session.title = evt.title
+            const item = sessions.value.find((s) => s.id === evt.session_id)
+            if (item) item.title = evt.title
           }
           const outcome = applyStreamEvent(reactiveAssistant, evt)
           if (outcome.pendingApprovals) {

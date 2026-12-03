@@ -5,6 +5,7 @@
 export type ExecutionMode = 'approve_edits' | 'full_auto'
 export type ThinkingEffort = 'off' | 'low' | 'medium' | 'high'
 export type SkillScope = 'global' | 'workspace'
+export type SubagentScope = 'global' | 'workspace' | 'builtin'
 
 export interface SubagentDescriptor {
   name: string
@@ -12,6 +13,20 @@ export interface SubagentDescriptor {
   description: string
   role: string
   readonly: boolean
+  enabled: boolean
+  scope: SubagentScope
+  instructions: string
+  file_path: string | null
+  overridden_by_workspace: boolean
+}
+
+export interface WorkspacePreset {
+  id: string
+  name: string
+  path: string
+  description: string
+  resettable: boolean
+  active: boolean
 }
 
 export interface SettingsStatus {
@@ -21,6 +36,9 @@ export interface SettingsStatus {
   default_model: string
   available_models: string[]
   workspace_dir: string
+  workspace_name: string
+  workspace_resettable: boolean
+  workspace_presets: WorkspacePreset[]
   global_skills_dir: string
   workspace_skills_dir: string
   subagents: SubagentDescriptor[]
@@ -35,6 +53,7 @@ export interface PendingApprovalItem {
   diff_preview: string | null
   target_path: string | null
   command: string | null
+  agent_path: string[]
 }
 
 export interface ToolCallRecord {
@@ -82,6 +101,9 @@ export interface ChatMessageRecord {
   content: string
   thinking: string
   thinking_ms: number
+  resolved_model?: string | null
+  execution_mode?: ExecutionMode | null
+  thinking_effort?: ThinkingEffort | null
   tool_calls: ToolCallRecord[]
   subagents: SubagentRunRecord[]
   pending_approvals: PendingApprovalItem[]
@@ -115,6 +137,7 @@ export interface SkillItem {
   relative_path: string
   overridden_by_workspace: boolean
   preview: string
+  extra_files_count: number
   updated_at: string
 }
 
@@ -123,6 +146,13 @@ export interface SkillDetail extends SkillItem {
   body: string
   frontmatter: Record<string, unknown>
   extra_files: string[]
+}
+
+export interface SkillFileContent {
+  relative_path: string
+  content: string
+  language: string
+  size: number
 }
 
 export interface WorkspaceNode {
@@ -149,6 +179,7 @@ export type StreamEvent =
       execution_mode: ExecutionMode
       thinking_effort: ThinkingEffort
       model: string
+      resolved_model?: string
       is_resume: boolean
     }
   | { type: 'thinking_delta'; delta: string }
@@ -177,6 +208,7 @@ export type StreamEvent =
       duration_ms: number
     }
   | { type: 'approval_required'; approvals: PendingApprovalItem[] }
+  | { type: 'session_title_updated'; session_id: string; title: string }
   | { type: 'usage_update'; usage: UsageInfo }
   | {
       type: 'run_end'

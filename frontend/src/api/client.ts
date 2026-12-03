@@ -4,9 +4,12 @@ import type {
   SessionSummary,
   SettingsStatus,
   SkillDetail,
+  SkillFileContent,
   SkillItem,
   SkillScope,
   StreamEvent,
+  SubagentDescriptor,
+  SubagentScope,
   ThinkingEffort,
   WorkspaceFileContent,
   WorkspaceNode,
@@ -102,12 +105,21 @@ export const apiClient = {
       body: JSON.stringify(payload),
     }),
 
-  // 演示工作区浏览
+  // 演示工作区浏览、切换与重置
   getWorkspaceTree: () => requestJson<WorkspaceNode[]>('/workspace/tree'),
   getWorkspaceFile: (path: string) =>
     requestJson<WorkspaceFileContent>(`/workspace/file?path=${encodeURIComponent(path)}`),
+  switchWorkspace: (payload: { preset_id?: string; custom_path?: string }) =>
+    requestJson<SettingsStatus>('/workspace/switch', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  resetWorkspace: () =>
+    requestJson<WorkspaceNode[]>('/workspace/reset', {
+      method: 'POST',
+    }),
 
-  // Skills 管理
+  // 多文件 Skills 技能包管理
   listSkills: () => requestJson<SkillItem[]>('/skills'),
   getSkill: (scope: SkillScope, slug: string) =>
     requestJson<SkillDetail>(`/skills/${scope}/${encodeURIComponent(slug)}`),
@@ -126,6 +138,59 @@ export const apiClient = {
     }),
   deleteSkill: (scope: SkillScope, slug: string) =>
     requestJson<void>(`/skills/${scope}/${encodeURIComponent(slug)}`, {
+      method: 'DELETE',
+    }),
+  readSkillFile: (scope: SkillScope, slug: string, path: string) =>
+    requestJson<SkillFileContent>(
+      `/skills/${scope}/${encodeURIComponent(slug)}/files?path=${encodeURIComponent(path)}`,
+    ),
+  saveSkillFile: (scope: SkillScope, slug: string, relative_path: string, content: string) =>
+    requestJson<SkillFileContent>(`/skills/${scope}/${encodeURIComponent(slug)}/files`, {
+      method: 'PUT',
+      body: JSON.stringify({ relative_path, content }),
+    }),
+  deleteSkillFile: (scope: SkillScope, slug: string, path: string) =>
+    requestJson<void>(
+      `/skills/${scope}/${encodeURIComponent(slug)}/files?path=${encodeURIComponent(path)}`,
+      { method: 'DELETE' },
+    ),
+
+  // 可配置 Subagents 管理
+  listSubagents: () => requestJson<SubagentDescriptor[]>('/subagents'),
+  createSubagent: (
+    scope: 'global' | 'workspace',
+    payload: {
+      name: string
+      title: string
+      role: string
+      description: string
+      readonly: boolean
+      enabled: boolean
+      instructions: string
+    },
+  ) =>
+    requestJson<SubagentDescriptor>(`/subagents/${scope}`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateSubagent: (
+    scope: SubagentScope,
+    name: string,
+    payload: {
+      title?: string
+      role?: string
+      description?: string
+      readonly?: boolean
+      enabled?: boolean
+      instructions?: string
+    },
+  ) =>
+    requestJson<SubagentDescriptor>(`/subagents/${scope}/${encodeURIComponent(name)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteSubagent: (scope: 'global' | 'workspace', name: string) =>
+    requestJson<void>(`/subagents/${scope}/${encodeURIComponent(name)}`, {
       method: 'DELETE',
     }),
 

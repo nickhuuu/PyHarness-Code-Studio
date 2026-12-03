@@ -5,24 +5,31 @@ import {
   CheckCircle2,
   Code2,
   Eye,
+  FileCode2,
+  FilePlus2,
+  FileText,
   FolderGit2,
   Globe,
+  Play,
   Plus,
   Save,
   Trash2,
   X,
 } from 'lucide-vue-next'
 import type { SkillDetail, SkillItem, SkillScope } from '@/types/protocol'
-import { renderMarkdown } from '@/utils/markdown'
+import { highlightCode, renderMarkdown } from '@/utils/markdown'
 
 /**
- * Global / Workspace Skills 管理视图：
- * 左侧按来源分组列出 Skills 并标注同名覆盖关系；右侧支持预览、编辑、新建与删除 SKILL.md。
+ * Global / Workspace 多文件 Skills 技能包管理视图：
+ * - 左侧按来源分组展示（标注工作区覆盖与附属脚本/模板数量）；
+ * - 右侧支持切换查看与编辑 SKILL.md、scripts/*、references/*，并可一键引用至对话。
  */
 const props = defineProps<{
   workspaceSkills: SkillItem[]
   globalSkills: SkillItem[]
   selectedSkill: SkillDetail | null
+  activeFilePath: string
+  activeFileLanguage: string
   draftContent: string
   isDirty: boolean
   saving: boolean
@@ -33,25 +40,40 @@ const props = defineProps<{
 const emit = defineEmits<{
   'update:draftContent': [value: string]
   select: [scope: SkillScope, slug: string]
+  selectFile: [relativePath: string]
   save: []
   create: [
     scope: SkillScope,
     payload: { slug: string; name: string; description: string; body: string },
   ]
+  createExtraFile: [relativePath: string, initialContent: string]
+  deleteExtraFile: [relativePath: string]
   delete: []
+  useInChat: [skillName: string]
 }>()
 
 const viewMode = ref<'split' | 'edit' | 'preview'>('split')
 const showCreateForm = ref(false)
+const showCreateFileForm = ref(false)
+
 const newScope = ref<SkillScope>('workspace')
 const newSlug = ref('')
 const newName = ref('')
 const newDescription = ref('')
-const newBody = ref('# 执行规范\n\n请在此描述触发条件与关键执行步骤。')
+const newBody = ref('# 执行规范\n\n请在此描述触发条件、必跑脚本与关键检查步骤。')
 
-const previewBody = computed(() => {
-  // 去掉 YAML Frontmatter 后渲染 Markdown 预览
-  return props.draftContent.replace(/^---[\s\S]*?---\s*/, '')
+const newExtraPath = ref('scripts/check.py')
+const newExtraContent = ref('"""Skill 附属可执行脚本。"""\n\nprint("check ok")\n')
+
+const isMarkdownFile = computed(
+  () => props.activeFilePath === 'SKILL.md' || props.activeFilePath.endsWith('.md'),
+)
+
+const previewMarkdownBody = computed(() => {
+  if (props.activeFilePath === 'SKILL.md') {
+    return props.draftContent.replace(/^---[\s\S]*?---\s*/, '')
+  }
+  return props.draftContent
 })
 
 function handleEditorKeydown(event: KeyboardEvent) {
@@ -76,16 +98,24 @@ function submitCreate() {
   newName.value = ''
   newDescription.value = ''
 }
+
+function submitCreateFile() {
+  if (!newExtraPath.value.trim()) return
+  emit('createExtraFile', newExtraPath.value.trim(), newExtraContent.value)
+  showCreateFileForm.value = false
+  newExtraPath.value = 'scripts/helper.py'
+  newExtraContent.value = '"""Skill 附属可执行脚本。"""\n\nprint("ok")\n'
+}
 </script>
 
 <template>
   <div class="flex min-h-0 flex-1 overflow-hidden">
-    <!-- 左侧：按来源分组的 Skill 列表 -->
+    <!-- 左侧：按来源分组的 Skill 技能包列表 -->
     <div class="flex w-80 shrink-0 flex-col border-r border-violet-500/20 bg-[#090d1b]/80 p-3.5">
       <div class="mb-3 flex items-center justify-between">
         <div class="flex items-center gap-2">
           <BookMarked class="h-4 w-4 text-fuchsia-400" />
-          <h2 class="text-sm font-semibold text-slate-100">Skills 资产库</h2>
+          <h2 class="text-sm font-semibold text-slate-100">Skills 技能包</h2>
         </div>
         <button
           type="button"
@@ -102,7 +132,7 @@ function submitCreate() {
         <div>
           <div class="mb-2 flex items-center gap-1.5 px-1 text-[11px] font-semibold tracking-wider text-cyan-300 uppercase">
             <FolderGit2 class="h-3.5 w-3.5" />
-            Workspace 专属（优先级高）
+            Workspace 专属（优先）
             <span class="ml-auto font-mono-code text-slate-400">{{ workspaceSkills.length }}</span>
           </div>
           <div class="space-y-1.5">
@@ -129,6 +159,10 @@ function submitCreate() {
               <p class="mt-1 line-clamp-2 text-[11px] text-slate-400">
                 {{ item.description }}
               </p>
+              <div v-if="item.extra_files_count > 0" class="mt-1.5 flex items-center gap-1 text-[10px] text-emerald-300/90">
+                <FileCode2 class="h-3 w-3" />
+                含 {{ item.extra_files_count }} 个附属脚本/模板
+              </div>
             </button>
             <div v-if="workspaceSkills.length === 0" class="px-2 py-2 text-xs text-slate-500">
               当前工作区暂无专属 Skill
@@ -173,6 +207,10 @@ function submitCreate() {
               <p class="mt-1 line-clamp-2 text-[11px] text-slate-400">
                 {{ item.description }}
               </p>
+              <div v-if="item.extra_files_count > 0" class="mt-1.5 flex items-center gap-1 text-[10px] text-emerald-300/90">
+                <FileCode2 class="h-3 w-3" />
+                含 {{ item.extra_files_count }} 个附属脚本/模板
+              </div>
             </button>
             <div v-if="globalSkills.length === 0" class="px-2 py-2 text-xs text-slate-500">
               暂无全局 Skill
@@ -182,12 +220,12 @@ function submitCreate() {
       </div>
     </div>
 
-    <!-- 右侧：Skill 预览与源码编辑器 -->
+    <!-- 右侧：多文件 Skill 技能包预览与源码编辑器 -->
     <div class="flex min-w-0 flex-1 flex-col bg-[#060914]/60">
       <template v-if="selectedSkill">
-        <!-- 工具条 -->
+        <!-- 顶部工具条 -->
         <div
-          class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 px-5 py-3"
+          class="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-800/80 px-5 py-3"
         >
           <div class="min-w-0">
             <div class="flex items-center gap-2">
@@ -202,13 +240,13 @@ function submitCreate() {
                     : 'bg-fuchsia-500/20 text-fuchsia-200'
                 "
               >
-                {{ selectedSkill.scope === 'workspace' ? 'Workspace Skill' : 'Global Skill' }}
+                {{ selectedSkill.scope === 'workspace' ? 'Workspace' : 'Global' }}
               </span>
               <span
                 v-if="isDirty"
                 class="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] text-amber-300"
               >
-                未保存修改
+                未保存
               </span>
             </div>
             <div class="font-mono-code mt-0.5 truncate text-[11px] text-slate-500">
@@ -216,12 +254,20 @@ function submitCreate() {
             </div>
           </div>
 
-          <div class="flex items-center gap-2">
-            <!-- 视图切换 -->
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              class="flex items-center gap-1 rounded-lg border border-cyan-400/45 bg-cyan-500/15 px-2.5 py-1.5 text-xs font-medium text-cyan-200 transition hover:bg-cyan-500/25"
+              @click="emit('useInChat', selectedSkill.name)"
+            >
+              <Play class="h-3.5 w-3.5" />
+              在对话中引用
+            </button>
+
             <div class="flex rounded-lg border border-slate-700/80 bg-slate-950/90 p-0.5 text-xs">
               <button
                 type="button"
-                class="flex items-center gap-1 rounded-md px-2.5 py-1 transition"
+                class="rounded-md px-2 py-1 transition"
                 :class="viewMode === 'split' ? 'bg-violet-500/30 text-white' : 'text-slate-400'"
                 @click="viewMode = 'split'"
               >
@@ -229,7 +275,7 @@ function submitCreate() {
               </button>
               <button
                 type="button"
-                class="flex items-center gap-1 rounded-md px-2.5 py-1 transition"
+                class="flex items-center gap-1 rounded-md px-2 py-1 transition"
                 :class="viewMode === 'edit' ? 'bg-violet-500/30 text-white' : 'text-slate-400'"
                 @click="viewMode = 'edit'"
               >
@@ -238,7 +284,7 @@ function submitCreate() {
               </button>
               <button
                 type="button"
-                class="flex items-center gap-1 rounded-md px-2.5 py-1 transition"
+                class="flex items-center gap-1 rounded-md px-2 py-1 transition"
                 :class="viewMode === 'preview' ? 'bg-violet-500/30 text-white' : 'text-slate-400'"
                 @click="viewMode = 'preview'"
               >
@@ -250,16 +296,16 @@ function submitCreate() {
             <button
               type="button"
               :disabled="!isDirty || saving"
-              class="btn-aurora flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs"
+              class="btn-aurora flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs"
               @click="emit('save')"
             >
               <Save class="h-3.5 w-3.5" />
-              保存（Ctrl+S）
+              保存
             </button>
 
             <button
               type="button"
-              title="删除此 Skill"
+              title="删除整个 Skill 目录"
               :disabled="saving"
               class="rounded-lg border border-rose-500/35 bg-rose-500/10 p-1.5 text-rose-300 transition hover:bg-rose-500/25 disabled:opacity-40"
               @click="emit('delete')"
@@ -267,6 +313,65 @@ function submitCreate() {
               <Trash2 class="h-4 w-4" />
             </button>
           </div>
+        </div>
+
+        <!-- Skill 技能包内文件切换条（SKILL.md + scripts/* + references/*） -->
+        <div
+          class="flex flex-wrap items-center gap-1.5 border-b border-slate-800/80 bg-[#080c19]/90 px-4 py-2"
+        >
+          <button
+            type="button"
+            class="font-mono-code flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] transition"
+            :class="
+              activeFilePath === 'SKILL.md'
+                ? 'border-violet-400/60 bg-violet-500/25 text-violet-100'
+                : 'border-slate-800 bg-slate-900/60 text-slate-400 hover:text-slate-200'
+            "
+            @click="emit('selectFile', 'SKILL.md')"
+          >
+            <FileText class="h-3.5 w-3.5 text-violet-300" />
+            SKILL.md
+          </button>
+
+          <div
+            v-for="extra in selectedSkill.extra_files"
+            :key="extra"
+            class="group flex items-center rounded-lg border text-[11px] transition"
+            :class="
+              activeFilePath === extra
+                ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-100'
+                : 'border-slate-800 bg-slate-900/60 text-slate-400 hover:text-slate-200'
+            "
+          >
+            <button
+              type="button"
+              class="font-mono-code flex items-center gap-1.5 px-2.5 py-1"
+              @click="emit('selectFile', extra)"
+            >
+              <FileCode2
+                class="h-3.5 w-3.5"
+                :class="extra.startsWith('scripts/') ? 'text-emerald-400' : 'text-sky-400'"
+              />
+              {{ extra }}
+            </button>
+            <button
+              type="button"
+              title="删除该附属文件"
+              class="pr-1.5 text-slate-500 opacity-0 transition group-hover:opacity-100 hover:text-rose-400"
+              @click="emit('deleteExtraFile', extra)"
+            >
+              <X class="h-3 w-3" />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            class="ml-auto flex items-center gap-1 rounded-lg border border-dashed border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] text-emerald-300 transition hover:bg-emerald-500/20"
+            @click="showCreateFileForm = true"
+          >
+            <FilePlus2 class="h-3.5 w-3.5" />
+            新增脚本 / 模板
+          </button>
         </div>
 
         <!-- 状态提示 -->
@@ -291,7 +396,7 @@ function submitCreate() {
             class="flex min-h-0 flex-col border-r border-slate-800/80"
           >
             <div class="border-b border-slate-800/70 bg-slate-950/60 px-4 py-1.5 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-              SKILL.md 源码（含 YAML Frontmatter）
+              源码编辑 · {{ activeFilePath }}
             </div>
             <textarea
               :value="draftContent"
@@ -307,15 +412,24 @@ function submitCreate() {
             class="flex min-h-0 flex-col overflow-hidden"
           >
             <div class="border-b border-slate-800/70 bg-slate-950/60 px-4 py-1.5 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-              Markdown 实时预览
+              {{ isMarkdownFile ? 'Markdown 实时预览' : `代码高亮预览（${activeFileLanguage}）` }}
             </div>
             <div class="min-h-0 flex-1 overflow-y-auto p-5">
-              <div class="mb-4 rounded-xl border border-violet-500/25 bg-violet-950/20 p-3 text-xs">
-                <div class="text-slate-400">
-                  描述：<span class="text-slate-100">{{ selectedSkill.description }}</span>
+              <template v-if="isMarkdownFile">
+                <div
+                  v-if="activeFilePath === 'SKILL.md'"
+                  class="mb-4 rounded-xl border border-violet-500/25 bg-violet-950/20 p-3 text-xs"
+                >
+                  <div class="text-slate-400">
+                    触发描述：<span class="text-slate-100">{{ selectedSkill.description }}</span>
+                  </div>
                 </div>
-              </div>
-              <div class="orion-prose" v-html="renderMarkdown(previewBody)" />
+                <div class="orion-prose" v-html="renderMarkdown(previewMarkdownBody)" />
+              </template>
+              <pre
+                v-else
+                class="hljs font-mono-code overflow-x-auto rounded-xl border border-slate-800 bg-[#090d1a] p-4 text-xs leading-relaxed"
+              ><code v-html="highlightCode(draftContent, activeFileLanguage)" /></pre>
             </div>
           </div>
         </div>
@@ -356,7 +470,7 @@ function submitCreate() {
               </select>
             </div>
             <div>
-              <label class="mb-1 block text-slate-300">目录标识（slug，小写英文）</label>
+              <label class="mb-1 block text-slate-300">目录标识（slug）</label>
               <input
                 v-model="newSlug"
                 type="text"
@@ -381,7 +495,7 @@ function submitCreate() {
             <input
               v-model="newDescription"
               type="text"
-              placeholder="简要说明该 Skill 适用场景与核心能力"
+              placeholder="简要说明该 Skill 适用场景、脚本能力与规范"
               class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-cyan-400"
             />
           </div>
@@ -404,12 +518,64 @@ function submitCreate() {
           >
             取消
           </button>
+          <button type="button" class="btn-aurora rounded-lg px-4 py-1.5 text-xs" @click="submitCreate">
+            创建并打开
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 新增 Skill 附属脚本 / 参考模板弹窗 -->
+    <div
+      v-if="showCreateFileForm"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+    >
+      <div class="neon-border w-full max-w-lg p-5">
+        <div class="mb-4 flex items-center justify-between">
+          <h3 class="text-aurora text-base font-bold">新增 Skill 附属脚本 / 参考模板</h3>
+          <button
+            type="button"
+            class="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+            @click="showCreateFileForm = false"
+          >
+            <X class="h-4 w-4" />
+          </button>
+        </div>
+
+        <div class="space-y-3 text-xs">
+          <div>
+            <label class="mb-1 block text-slate-300">相对路径（建议放于 scripts/ 或 references/ 下）</label>
+            <input
+              v-model="newExtraPath"
+              type="text"
+              placeholder="例如：scripts/check_style.py 或 references/guide.md"
+              class="font-mono-code w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 outline-none focus:border-cyan-400"
+            />
+          </div>
+          <div>
+            <label class="mb-1 block text-slate-300">初始内容</label>
+            <textarea
+              v-model="newExtraContent"
+              rows="6"
+              class="font-mono-code w-full rounded-lg border border-slate-700 bg-slate-950 p-3 text-slate-100 outline-none focus:border-cyan-400"
+            />
+          </div>
+        </div>
+
+        <div class="mt-5 flex justify-end gap-2">
+          <button
+            type="button"
+            class="rounded-lg border border-slate-700 px-3.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+            @click="showCreateFileForm = false"
+          >
+            取消
+          </button>
           <button
             type="button"
             class="btn-aurora rounded-lg px-4 py-1.5 text-xs"
-            @click="submitCreate"
+            @click="submitCreateFile"
           >
-            创建并打开
+            创建文件
           </button>
         </div>
       </div>
