@@ -9,13 +9,13 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.agent.runner import AgentRunner
-from app.config import AppSettings
+from app.config import PROJECT_ROOT, AppSettings
 from app.config import settings as default_settings
 from app.routers import chat, settings, skills, subagents, workspace
 from app.services.session_store import SessionStore
 from app.services.skill_service import SkillService
 from app.services.subagent_service import SubagentService
-from app.services.workspace_service import WorkspaceService
+from app.services.workspace_service import PresetSpec, WorkspaceService
 
 
 def create_app(app_settings: AppSettings | None = None) -> FastAPI:
@@ -59,7 +59,33 @@ def create_app(app_settings: AppSettings | None = None) -> FastAPI:
         global_dir=cfg.global_agents_path,
         workspace_dir=cfg.workspace_agents_path,
     )
-    workspace_service = WorkspaceService(cfg.workspace_path)
+    presets = [
+        PresetSpec(
+            id="demo-workspace",
+            name="demo-workspace · 计算与统计库",
+            path=PROJECT_ROOT / "demo-workspace",
+            description=(
+                "预置 Python 计算库（含边界缺陷与规范校验 Skill），"
+                "适合体验 Diff 审批与 TDD 修复。"
+            ),
+            resettable=True,
+        ),
+        PresetSpec(
+            id="demo-todo-app",
+            name="demo-todo-app · 任务管理器",
+            path=PROJECT_ROOT / "demo-todo-app",
+            description=(
+                "第二演示工作区（含独立 Todo 领域 Skill 与专属 Subagent），"
+                "适合对比多工作区切换。"
+            ),
+            resettable=True,
+        ),
+    ]
+    workspace_service = WorkspaceService(
+        cfg.workspace_path,
+        project_root=PROJECT_ROOT,
+        presets=presets,
+    )
     agent_runner = AgentRunner(
         workspace_dir=cfg.workspace_path,
         global_skills_dir=cfg.global_skills_path,

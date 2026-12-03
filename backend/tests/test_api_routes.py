@@ -80,3 +80,29 @@ async def test_settings_workspace_and_skills_endpoints(tmp_path: Path) -> None:
         )
         assert patch_res.status_code == 200
         assert patch_res.json()["execution_mode"] == "full_auto"
+
+        # 5. 动态切换工作区：文件树与 Workspace Skill 同步切换，Global Skill 保持共享
+        ws2 = tmp_path / "demo-ws-2"
+        ws2.mkdir()
+        (ws2 / "todo.py").write_text("TASKS = []\n", encoding="utf-8")
+        ws2_skill = ws2 / ".agents" / "skills" / "ws2-only"
+        ws2_skill.mkdir(parents=True)
+        (ws2_skill / "SKILL.md").write_text(
+            "---\nname: ws2-only\ndescription: 第二工作区专属\n---\n\n# WS2\n",
+            encoding="utf-8",
+        )
+
+        switch_res = await client.post(
+            "/api/workspace/switch",
+            json={"custom_path": str(ws2)},
+        )
+        assert switch_res.status_code == 200
+        assert switch_res.json()["workspace_name"] == "demo-ws-2"
+
+        tree2_res = await client.get("/api/workspace/tree")
+        assert any(node["name"] == "todo.py" for node in tree2_res.json())
+
+        skills2_res = await client.get("/api/skills")
+        ws_slugs = [s["slug"] for s in skills2_res.json() if s["scope"] == "workspace"]
+        assert "ws2-only" in ws_slugs
+        assert "unit-test-rule" not in ws_slugs
