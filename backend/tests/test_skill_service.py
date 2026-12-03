@@ -107,3 +107,36 @@ def test_skill_slug_prevents_path_traversal(tmp_path: Path) -> None:
     )
     with pytest.raises(SkillError):
         service.get_skill("global", "../secret")
+
+
+def test_skill_bundled_extra_files_crud_and_path_safety(tmp_path: Path) -> None:
+    """应支持读写与删除 Skill 附属脚本/参考文件，并拦截路径穿越与删除 SKILL.md。"""
+    global_dir = tmp_path / "global_skills"
+    _seed_skill(global_dir, "code-review", "code-review", "代码审查技能包", "# 指南")
+
+    service = SkillService(global_dir=global_dir, workspace_dir=tmp_path / "ws_skills")
+
+    saved = service.save_skill_file(
+        "global",
+        "code-review",
+        "scripts/audit.py",
+        "print('audit ok')\n",
+    )
+    assert saved.relative_path == "scripts/audit.py"
+    assert saved.language == "python"
+
+    detail = service.get_skill("global", "code-review")
+    assert "scripts/audit.py" in detail.extra_files
+    assert detail.extra_files_count == 1
+
+    fetched = service.read_skill_file("global", "code-review", "scripts/audit.py")
+    assert "audit ok" in fetched.content
+
+    # 路径穿越与误删 SKILL.md 必须被拦截
+    with pytest.raises(SkillError):
+        service.read_skill_file("global", "code-review", "../../secret.txt")
+    with pytest.raises(SkillError):
+        service.delete_skill_file("global", "code-review", "SKILL.md")
+
+    service.delete_skill_file("global", "code-review", "scripts/audit.py")
+    assert service.get_skill("global", "code-review").extra_files == []

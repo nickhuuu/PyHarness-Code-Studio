@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, HTTPException, Query, Request, status
 
 from app.config import SkillScope
-from app.schemas import CreateSkillRequest, SkillDetail, SkillItem, UpdateSkillRequest
+from app.schemas import (
+    CreateSkillRequest,
+    SaveSkillFileRequest,
+    SkillDetail,
+    SkillFileContent,
+    SkillItem,
+    UpdateSkillRequest,
+)
 from app.services.skill_service import SkillError, SkillService
 
 router = APIRouter(prefix="/api/skills", tags=["skills"])
@@ -73,3 +80,48 @@ async def delete_existing_skill(
         service.delete_skill(scope, slug)
     except SkillError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/{scope}/{slug}/files", response_model=SkillFileContent)
+async def read_skill_extra_file(
+    scope: SkillScope,
+    slug: str,
+    request: Request,
+    path: str = Query(..., description="Skill 目录内的相对文件路径，例如 scripts/static_audit.py"),
+) -> SkillFileContent:
+    """读取 Skill 附属脚本或参考模板文件。"""
+    service: SkillService = request.app.state.skill_service
+    try:
+        return service.read_skill_file(scope, slug, path)
+    except SkillError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.put("/{scope}/{slug}/files", response_model=SkillFileContent)
+async def save_skill_extra_file(
+    scope: SkillScope,
+    slug: str,
+    payload: SaveSkillFileRequest,
+    request: Request,
+) -> SkillFileContent:
+    """创建或更新 Skill 附属脚本或参考文件。"""
+    service: SkillService = request.app.state.skill_service
+    try:
+        return service.save_skill_file(scope, slug, payload.relative_path, payload.content)
+    except SkillError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/{scope}/{slug}/files", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_skill_extra_file(
+    scope: SkillScope,
+    slug: str,
+    request: Request,
+    path: str = Query(..., description="待删除的附属文件相对路径"),
+) -> None:
+    """删除 Skill 目录下的单个附属文件。"""
+    service: SkillService = request.app.state.skill_service
+    try:
+        service.delete_skill_file(scope, slug, path)
+    except SkillError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

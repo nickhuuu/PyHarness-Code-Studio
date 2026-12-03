@@ -15,11 +15,24 @@ from typing import Any
 import yaml
 
 from app.config import SkillScope
-from app.schemas import CreateSkillRequest, SkillDetail, SkillItem
+from app.schemas import CreateSkillRequest, SkillDetail, SkillFileContent, SkillItem
 
 # 仅允许安全的小写字母、数字、短横线与下划线作为 Skill 目录标识
 _SLUG_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-_]{0,63}$")
 _FRONTMATTER_PATTERN = re.compile(r"\A---\s*\r?\n(.*?)\r?\n---\s*(?:\r?\n(.*))?\Z", re.DOTALL)
+
+_FILE_LANG_MAP = {
+    ".py": "python",
+    ".md": "markdown",
+    ".sh": "bash",
+    ".ps1": "powershell",
+    ".json": "json",
+    ".yaml": "yaml",
+    ".yml": "yaml",
+    ".ts": "typescript",
+    ".js": "javascript",
+    ".txt": "plaintext",
+}
 
 
 class SkillError(ValueError):
@@ -55,6 +68,10 @@ class SkillService:
     def __init__(self, global_dir: Path, workspace_dir: Path) -> None:
         self._global_dir = global_dir.resolve()
         self._workspace_dir = workspace_dir.resolve()
+
+    def set_workspace_dir(self, workspace_skills_dir: Path) -> None:
+        """动态切换工作区时同步更新工作区 Skills 根目录。"""
+        self._workspace_dir = workspace_skills_dir.resolve()
 
     def _scope_root(self, scope: SkillScope) -> Path:
         """根据来源范围返回对应 Skill 根目录。"""
@@ -119,6 +136,7 @@ class SkillService:
             relative_path=relative_path,
             overridden_by_workspace=overridden,
             preview=preview,
+            extra_files_count=len(extra_files),
             updated_at=updated_at,
             raw_content=raw_content,
             body=body,
@@ -211,3 +229,64 @@ class SkillService:
         if not skill_dir.exists():
             raise SkillError(f"待删除的 Skill 不存在：{scope}/{slug}")
         shutil.rmtree(skill_dir)
+
+    def _resolve_extra_file(self, scope: SkillScope, slug: str, relative_path: str) -> Path:
+        """解析 Skill 附属文件相对路径，严格防止路径穿越与误覆盖 SKILL.md。"""
+        skill_dir = self._resolve_skill_dir(scope, slug)
+        if not (skill_dir / "SKILL.md").is_file():
+            raise SkillError(f"未找到 Skill：{scope}/{slug}")
+
+        cleaned = relative_path.strip().replace("\\", "/").lstrip("/")
+        if not cleaned or cleaned.upper() == "SKILL.MD":
+            raise SkillError("附属文件路径非法（请使用主编辑接口修改 SKILL.md）")
+
+        target = (skill_dir / cleaned).resolve()
+        try:
+            target.relative_to(skill_dir)
+        except ValueError as exc:
+            raise SkillError("检测到非法路径穿越，已拒绝访问附属文件") from exc
+        return target
+
+    def read_skill_file(
+        self,
+        scope: SkillScope,
+        slug: str,
+        relative_path: str,
+    ) -> SkillFileContent:
+        """读取 Skill 附属脚本或参考模板文件内容。"""
+        skill_dir = self._resolve_skill_dir(scope, slug)
+        target = self._resolve_extra_file(scope, slug, relative_path)
+        if not target.is_file():
+            raise SkillError(f"附属文件不存在：{relative_path}")
+        try:
+            content = target.read_text(encoding="utf-8")
+        except UnicodeDecodeError as exc:
+            raise SkillError("附属文件不是有效的 UTF-8 文本") from exc
+        rel = str(target.relative_to(skill_dir)).replace("\\", "/")
+        return SkillFileContent(
+            relative_path=rel,
+            content=content,
+            language=_FILE_LANG_MAP.get(target.suffix.lower(), "plaintext"),
+            size=target.stat().st_size,
+        )
+
+    def save_skill_file(
+        self,
+        scope: SkillScope,
+        slug: str,
+        relative_path: str,
+        content: str,
+    ) -> SkillFileContent:
+        """新建或更新 Skill 附属脚本/参考文件。"""
+        target = self._resolve_extra_file(scope, slug, relative_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        normalized = content if (not content or content.endswith("\n")) else f"{content}\n"
+        target.write_text(normalized, encoding="utf-8")
+        return self.read_skill_file(scope, slug, relative_path)
+
+    def delete_skill_file(self, scope: SkillScope, slug: str, relative_path: str) -> None:
+        """删除指定的 Skill 附属文件（禁止删除主 SKILL.md）。"""
+        target = self._resolve_extra_file(scope, slug, relative_path)
+        if not target.is_file():
+            raise SkillError(f"待删除的附属文件不存在：{relative_path}")
+        target.unlink()
