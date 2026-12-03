@@ -13,6 +13,7 @@ from typing import Any
 
 from pydantic import TypeAdapter
 from pydantic_ai import (
+    Agent,
     AgentRunResultEvent,
     AgentStreamEvent,
     DeferredToolRequests,
@@ -153,9 +154,11 @@ class AgentRunner:
         if model_name is not None and model_name.strip():
             session.model = model_name.strip()
 
-        if not session.messages and session.title in {"新编程会话", "新对话"}:
+        # 是否需要在首轮结束后通过轻量模型自动总结会话标题
+        should_auto_title = not session.messages and session.title in {"新编程会话", "新对话"}
+        if should_auto_title:
             trimmed = content.strip().splitlines()[0]
-            session.title = trimmed[:28] + ("…" if len(trimmed) > 28 else "")
+            session.title = trimmed[:24] + ("…" if len(trimmed) > 24 else "")
 
         user_record = ChatMessageRecord(
             id=uuid.uuid4().hex[:10],
@@ -170,6 +173,7 @@ class AgentRunner:
             session=session,
             user_prompt=content,
             deferred_tool_results=None,
+            auto_summarize_title=should_auto_title,
         ):
             yield evt
 
@@ -227,6 +231,7 @@ class AgentRunner:
         session: StoredSession,
         user_prompt: str | None,
         deferred_tool_results: DeferredToolResults | None,
+        auto_summarize_title: bool = False,
     ) -> AsyncIterator[dict[str, Any]]:
         """核心流式驱动逻辑：并发消费主 Agent 事件与 Subagent 回调事件队列。"""
         try:
@@ -352,6 +357,23 @@ class AgentRunner:
                             elapsed = int((time.perf_counter() - thinking_started_at) * 1000)
                             assistant_record.thinking_ms += elapsed
                             thinking_started_at = None
+
+                # 首轮对话后自动调用轻量模型总结精炼中文标题并实时推送给前端
+                if auto_summarize_title and user_prompt:
+                    new_title = await self._summarize_session_title(
+                        user_prompt=user_prompt,
+                        assistant_reply=assistant_record.content,
+                        fallback_model=model,
+                    )
+                    if new_title:
+                        session.title = new_title
+                        await queue.put(
+                            {
+                                "type": "session_title_updated",
+                                "session_id": session.id,
+                                "title": new_title,
+                            }
+                        )
             except Exception as exc:
                 await queue.put({"type": "error", "message": f"Agent 执行出错：{exc}"})
             finally:
@@ -377,6 +399,53 @@ class AgentRunner:
                     await producer_task
                 except asyncio.CancelledError:
                     pass
+
+    async def _summarize_session_title(
+        self,
+        *,
+        user_prompt: str,
+        assistant_reply: str,
+        fallback_model: Model,
+    ) -> str | None:
+        """使用关闭思考的轻量 Pydantic AI Agent 自动提炼简短中文会话标题。"""
+        try:
+            title_model = fallback_model
+            if self._model_override is None and self._settings is not None:
+                # 标题总结固定关闭思考以降低延迟与成本
+                title_model, _ = resolve_model(
+                    self._settings,
+                    requested_model=self._settings.effective_default_model,
+                    thinking_effort="off",
+                )
+
+            summarizer = Agent(
+                title_model,
+                instructions=(
+                    "你是会话标题生成器。请根据用户需求与助手处理摘要，"
+                    "提炼一个不超过 14 个汉字的精准中文标题。"
+                    "只输出标题本身，不要加书名号、引号、句号或任何前缀。"
+                ),
+            )
+            prompt_text = (
+                f"用户指令：{user_prompt[:300]}\n"
+                f"处理摘要：{(assistant_reply or '执行编程工具任务')[:300]}"
+            )
+            async def _collect_title() -> str:
+                async with summarizer.run_stream(prompt_text) as stream:
+                    return str(await stream.get_output())
+
+            raw_output = await asyncio.wait_for(_collect_title(), timeout=12.0)
+            cleaned = (
+                raw_output.strip()
+                .splitlines()[0]
+                .strip(" \t\"'“”‘’《》【】。.!！?？")
+            )
+            if cleaned:
+                return cleaned[:22]
+        except Exception:
+            # 标题总结失败时优雅静默回退，绝不阻塞主对话流程
+            return None
+        return None
 
     def _serialize_subagent_event(
         self,

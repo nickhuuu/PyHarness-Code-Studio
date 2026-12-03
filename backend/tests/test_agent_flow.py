@@ -240,6 +240,10 @@ async def test_full_auto_mode_executes_write_without_approval(tmp_path: Path) ->
     events = await _collect_events(runner.stream_user_message(session.id, "自动修复"))
     assert not any(e["type"] == "approval_required" for e in events)
     assert "return a + b" in (workspace / "calc.py").read_text(encoding="utf-8")
+    # 首轮完成后应触发自动会话标题总结并更新 SessionStore
+    title_evts = [e for e in events if e["type"] == "session_title_updated"]
+    assert len(title_evts) == 1
+    assert store.get(session.id).title == title_evts[0]["title"]
 
 
 @pytest.mark.asyncio
