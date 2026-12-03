@@ -1,170 +1,167 @@
 <div align="center">
-
-# ORION Coder
-
-**A Local, Skill-Driven Coding Agent Workspace**
-
-[![CI](https://github.com/nickhuuu/PyHarness-Code-Studio/actions/workflows/ci.yml/badge.svg)](https://github.com/nickhuuu/PyHarness-Code-Studio/actions/workflows/ci.yml)
-![Vue 3](https://img.shields.io/badge/Vue-3.5-42b883?style=flat-square&logo=vue.js&logoColor=white)
-![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178c6?style=flat-square&logo=typescript&logoColor=white)
-![FastAPI](https://img.shields.io/badge/FastAPI-Python%203.12-009688?style=flat-square&logo=fastapi&logoColor=white)
-![Pydantic AI](https://img.shields.io/badge/Pydantic%20AI-Harness%200.78-e92063?style=flat-square)
-![License: MIT](https://img.shields.io/badge/License-MIT-a855f7?style=flat-square)
-
-<br />
-
-<img src="./docs/screenshots/workbench-approval-diff.png" alt="ORION Coder 主工作台：流式思考、Subagent 协作与 Unified Diff 人工审批" width="100%" />
-
+  <h1><img src="./docs/readme/orion-coder-hero.jpg" alt="ORION Coder · Local AI Coding Workspace" width="100%" /></h1>
+  <p><strong>在本地工作区与 AI 一起写代码，先审改动，再执行，最后用 Git 复查。</strong></p>
+  <p>
+    <a href="https://github.com/nickhuuu/PyHarness-Code-Studio/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/nickhuuu/PyHarness-Code-Studio/actions/workflows/ci.yml/badge.svg?branch=main" alt="main 分支的 CI 状态" height="22" /></a>
+    <a href="./backend/pyproject.toml"><img src="./docs/readme/badge-python.svg" alt="Python 3.11+" height="22" /></a>
+    <a href="./frontend/package.json"><img src="./docs/readme/badge-vue.svg" alt="Vue 3" height="22" /></a>
+    <a href="./LICENSE"><img src="./docs/readme/badge-license.svg" alt="MIT License" height="22" /></a>
+  </p>
+  <p>
+    <a href="#工作台预览">工作台预览</a> ·
+    <a href="#快速启动">快速启动</a> ·
+    <a href="#功能演示">功能演示</a> ·
+    <a href="#架构与实现">架构与实现</a>
+  </p>
 </div>
 
----
+## 工作台预览
 
-## Overview · 项目简介
+**ORION Coder** 是一个在本机运行的 AI 编程工作台，基于 **Vue 3、FastAPI 和 Pydantic AI Harness**。你可以在同一个页面查看 Agent 的流式输出、审阅待执行的操作、跟踪 Subagent，最后检查任务留下的 Git 变更。
 
-**ORION Coder**（仓库名 `PyHarness-Code-Studio`）是一个基于 **Vue 3 + FastAPI + Pydantic AI（及 Pydantic AI Harness）** 构建的本地 AI 编程工作台。后端轻量化复用 SDK 原生能力，前端采用**深色极客艳丽渐变**视觉体系，通过清晰的语义色彩编码降低复杂工具链的阅读与决策负担，形成从 **「改前 Diff 审批 → 多 Agent 协作执行 → 改后 Git 变更审查与安全回滚」** 的完整工程闭环。
+![ORION Coder 工作台，左侧是文件树，主区展示流式对话、Subagent 轨迹和待审批的 Unified Diff](./docs/screenshots/workbench-approval-diff.png)
 
-| 核心能力 | SDK 原生机制复用 | Web 工作台体验 |
-| --- | --- | --- |
-| **流式对话与思考强度** | `DeepSeekProvider` + `OpenAIChatModel` + `Thinking(effort=...)` + `run_stream_events()` | SSE 实时流、可折叠思考链、实际生效模型徽标、代码块一键复制、智能吸底滚动与首轮自动总结会话标题 |
-| **工具与命令行审批（含子 Agent 转发）** | `Permissions` + `DeferredToolRequests` / `DeferredToolResults` + 共享 `InMemoryDeferredStateStore` | 琥珀霓虹审批卡展示红绿行号 **Unified Diff** 或 Shell 命令，标注 `来自 Subagent @self`，支持附带建议拒绝与审批期工作区锁定（`409 Conflict`） |
-| **双执行模式与多工作区** | `Permissions(mode='read-only' \| 'full')` + `WindowsWorkspace`/`LocalWorkspace` | 顶部一键切换 **「编辑需审批」** / **「全自动」**；左侧支持 `demo-workspace` / `demo-todo-app` / 自定义目录热切换与一键重置 |
-| **Git 变更总览与安全回滚** | 底层复用 `git status` / `git diff` + Agent 运行前用户未提交修改快照 | 左侧「变更」总览列出修改/新增文件与 `+/-` 行数，点击查看文件级 Diff；安全回滚**绝不覆盖用户原有未提交修改** |
-| **Global / Workspace 多文件 Skill 技能包** | `pydantic_ai_harness.Skills([workspace, global], duplicate_names='keep_first', read_files=True)` | 按来源分组管理完整技能包（`SKILL.md` + `scripts/*.py` 可执行脚本 + `references/*.md` 模板），双栏热编辑并一键引用至对话 |
-| **可配置 Subagent 协作（加分项）** | `pydantic_ai_harness.SubAgents` + `event_stream_handler` 共享队列桥接 | 侧边栏支持编辑 Prompt / 权限 / 启停与新建自定义子 Agent，一键委派并在对话中透视嵌套执行轨迹 |
+| 阶段 | 你可以做什么 |
+| --- | --- |
+| **改前审批** | 在「编辑需审批」模式下，先看文件的 Unified Diff 或待执行的 Shell 命令，再批准或附上建议拒绝。待审批时，工作台会锁定工作区切换与重置。 |
+| **执行跟踪** | 实时查看流式输出、可折叠的思考过程和 Subagent 执行轨迹。可按任务调整思考强度，或切换到「全自动」模式。 |
+| **改后复查** | 在「变更」面板查看文件及增删行数，逐个打开 Diff。使用「回滚 Agent」还原本轮改动并保留任务开始前已有的未提交修改。 |
 
----
+## 快速启动
 
-## Quick Start · 快速启动
+准备 **Git、Python 3.11+**（推荐 3.12）、**Node.js 20+、pnpm** 和一个 [DeepSeek API Key](https://platform.deepseek.com/)。
 
-### 1. 环境要求
-- **Python** `>= 3.11`（推荐 `3.12`）
-- **Node.js** `>= 20` 与 **pnpm**
-- 一个可用的 [DeepSeek 开放平台](https://platform.deepseek.com/) API Key
+### 1. 下载仓库并配置模型
 
-### 2. 配置 DeepSeek API Key
-```bash
-cp .env.example .env
-```
-编辑根目录 `.env` 并填入密钥（也可直接启动后点击页面右上角 **「配置 Key」** 在内存中临时填写）：
-```dotenv
-DEEPSEEK_API_KEY=sk-your-deepseek-api-key
-DEEPSEEK_BASE_URL=https://api.deepseek.com
-DEEPSEEK_DEFAULT_MODEL=deepseek-chat
-WORKSPACE_DIR=./demo-workspace
-GLOBAL_SKILLS_DIR=./skills/global
+```shell
+git clone https://github.com/nickhuuu/PyHarness-Code-Studio.git
+cd PyHarness-Code-Studio
 ```
 
-### 3. 启动后端（端口 `8000`）
+复制根目录的 [`.env.example`](./.env.example) 为 `.env`（PowerShell 用 `Copy-Item .env.example .env`，macOS 和 Linux 用 `cp .env.example .env`），填入 `DEEPSEEK_API_KEY`。也可以启动后点击工作台右上角的「配置 Key」，在当前进程中临时使用密钥。
 
-**Windows (PowerShell)：**
+### 2. 启动后端
+
+**Windows PowerShell**
+
 ```powershell
 cd backend
 py -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
-.\.venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8000
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
-> 提示：Windows 环境下请**不要添加 `--reload`**（Uvicorn 在 Windows 开启 `--reload` 会回退为 `SelectorEventLoop`，导致异步子进程 `shell` 工具触发 `NotImplementedError`）；请保持该终端运行。
 
-**macOS / Linux：**
+> Windows 上请按上面的命令启动。`--reload` 会使异步 Shell 工具遇到 `NotImplementedError`。
+
+<details>
+<summary><strong>macOS / Linux 启动命令</strong></summary>
+
 ```bash
 cd backend
 python3 -m venv .venv
-.venv/bin/pip install -e ".[dev]"
-.venv/bin/uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+.venv/bin/python -m pip install -e ".[dev]"
+.venv/bin/python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-### 4. 启动前端（端口 `5173`）
-另开一个终端窗口：
-```bash
+</details>
+
+### 3. 启动前端
+
+保留后端终端，在新终端进入仓库根目录后运行以下命令。
+
+```shell
 cd frontend
 pnpm install
 pnpm dev
 ```
-访问 **`http://127.0.0.1:5173/`** 即可使用（Vite 已绑定 `127.0.0.1:5173` 并代理 `/api` 至 `127.0.0.1:8000`）。
 
----
+打开 **[http://127.0.0.1:5173](http://127.0.0.1:5173)**。Vite 会把 `/api` 请求转发到本地 `8000` 端口。
 
-## Demo · 核心功能演示
+## 功能演示
 
-### 多文件 Skill 技能包双栏编辑器（Global / Workspace 分组 + 可执行脚本）
-支持按 Workspace（高优先级覆盖）与 Global 分组浏览，自由切换编辑 `SKILL.md`、`scripts/*.py`（如 AST 静态审计脚本 `static_audit.py`）与 `references/*.md`，`Ctrl+S` 保存后下一轮对话即时生效：
+在 `demo-workspace` 选择 **「编辑需审批」**，点击 **「修复演示项目 Bug 并跑测试」**。审批后，打开 **「变更」** 查看 `calculator.py` 的 Diff，再用 **「回滚 Agent」** 撤销本轮修改。切换到 `demo-todo-app`，可对照两个工作区的 Skills 和 Subagents。
 
-<img src="./docs/screenshots/skills-package-editor.png" alt="多文件 Skill 技能包双栏编辑器" width="100%" />
+<details>
+<summary><strong>多文件 Skills</strong> · 管理全局与工作区技能包</summary>
 
-### Git 变更总览与安全回滚（保护用户原有未提交修改）
-任务执行结束后，可在左侧 **「变更」** 标签页总览所有变动文件并审查文件级 Unified Diff；安全回滚仅还原 Agent 触碰的部分，对用户本地未提交修改自动锁定保护：
+在双栏编辑器中管理 `SKILL.md`、`scripts/` 和 `references/`。工作区同名 Skill 优先于全局版本，`Ctrl+S` 保存后可在下一轮对话中引用。
 
-<img src="./docs/screenshots/git-changes-diff-rollback.png" alt="Git 文件级 Diff 审查与安全回滚保护弹窗" width="100%" />
+![Skills 双栏编辑器，左侧按 Global 与 Workspace 分组，右侧展示技能包文件](./docs/screenshots/skills-package-editor.png)
 
-### 可配置 Subagent 编排工作台
-支持以标准 Markdown 资产文件维护全局与工作区专属子 Agent，在线调整 System Prompt、只读/可读写权限与启停开关，并支持一键委派：
+</details>
 
-<img src="./docs/screenshots/subagents-config-studio.png" alt="可配置 Subagent 编排与权限弹窗" width="100%" />
+<details>
+<summary><strong>Subagent 协作</strong> · 配置角色、权限与委派</summary>
 
-### 推荐体验路线
-1. **审批流 + 工作区一致性锁**：在 `demo-workspace` 下选择「编辑需审批」，点击 **「修复演示项目 Bug 并跑测试」**。挂起审批时可观察左侧工作区切换自动锁定；点击批准或带建议拒绝观察恢复闭环。
-2. **改后审查与安全回滚**：切至左侧 **「变更」** 标签页预览 `calculator.py` 的 Unified Diff，点击 **「回滚 Agent」** 验证一键安全撤销。
-3. **多工作区对比 Global vs Workspace Skills**：切换工作区至 `demo-todo-app`，打开 **Skills** 面板与 **Subagents** 标签页观察工作区专属资产实时联动切换。
+通过 Markdown 定义全局或工作区 Subagent。在工作台调整提示词、读写权限与启停状态，委派后可在对话中查看嵌套执行轨迹和转发的审批请求。
 
----
+![Subagent 配置面板，展示提示词、权限和启用选项](./docs/screenshots/subagents-config-studio.png)
 
-## Architecture · 系统架构
+</details>
+
+<details>
+<summary><strong>Git 变更审查</strong> · 文件级 Diff 与回滚</summary>
+
+「变更」面板汇总修改和新增文件。回滚前可查看影响范围，系统用任务开始前的快照保护已有的未提交修改。
+
+![Git 变更面板，展示文件级 Unified Diff 和回滚确认弹窗](./docs/screenshots/git-changes-diff-rollback.png)
+
+</details>
+
+## 架构与实现
 
 ```mermaid
-flowchart LR
-    UI["Vue 3 Web App (Vite + TS + Tailwind v4)"] <-->|"SSE 流式事件 + REST JSON"| API["FastAPI 轻量后端"]
-    API --> Runner["AgentRunner (事件归一化 / 共享审批状态 / Subagent 队列桥接 / 标题总结)"]
-    API --> GitSvc["GitChangeService (运行前快照 / 文件级 Diff / 安全回滚)"]
-    Runner --> SDK["Pydantic AI + Pydantic AI Harness"]
-    SDK --> DeepSeek(("DeepSeek 开放平台 API"))
-    SDK --> FS["demo-workspace / demo-todo-app + skills/global + agents/"]
+flowchart TD
+    UI["Vue 3 · TypeScript · Vite"] <-->|"SSE 事件 / REST"| API["FastAPI"]
+    API --> Runner["AgentRunner · 执行与审批"]
+    API --> Git["GitChangeService · 快照、Diff 与回滚"]
+    Runner --> Harness["Pydantic AI / Harness"]
+    Harness --> Model["DeepSeek API"]
+    Harness --> Workspace["本地工作区 · Skills · Subagents"]
 ```
 
-- **单向 SSE + 独立审批事务**：利用 Pydantic AI 原生 `DeferredToolRequests` / `DeferredToolResults` 实现跨 HTTP 请求无状态恢复；结合共享 `InMemoryDeferredStateStore` 与 `delegated_requests()`/`delegated_results()` 完整支持子 Agent 审批转发。
-- **状态一致性保护**：在执行流活跃或任意会话存在待审批项时，前后端同步锁定工作区切换与重置（后端返回 `409 Conflict`）。
-- **设计思考沉淀**：完整架构权衡、异常处理矩阵与 Given-When-Then 验收场景详见 [PROMPT.md](./PROMPT.md)。
+- **流式执行与审批恢复**。`run_stream_events()` 把执行事件推送到前端。审批使用 `DeferredToolRequests` / `DeferredToolResults` 跨 HTTP 请求暂停和恢复，主 Agent 与 Subagent 共享审批状态。
+- **工作区资源**。支持 `demo-workspace`、`demo-todo-app` 和自定义目录。执行或等待审批时，后端会拒绝切换或重置工作区，并返回 `409 Conflict`。
+- **Git 审查与快照**。在任务开始前记录工作区状态，结合 `git status` 和 `git diff` 展示改动，并为回滚提供基线。
 
----
+设计取舍、异常场景和验收用例见 [PROMPT.md](./PROMPT.md)。
 
-## Testing · 测试与质量保障
+## 开发与测试
 
-本项目配置了 [GitHub Actions CI](./.github/workflows/ci.yml)，每次 `push` 与 `PR` 自动运行全量后端测试、静态规范检查与前端测试构建：
+[GitHub Actions CI](./.github/workflows/ci.yml) 在推送到 `main` 或提交面向 `main` 的 Pull Request 时，运行后端测试和 Ruff，以及前端测试、类型检查和生产构建。
 
-```bash
-# 后端 19 项单元测试/集成测试（基于 Pydantic AI FunctionModel 确定性验证）+ Ruff 检查
-cd backend
-.venv/bin/pytest -v        # Windows: .\.venv\Scripts\pytest.exe -v
-.venv/bin/ruff check app tests
+在 `backend/` 中激活上面创建的 Python 虚拟环境，然后执行以下命令。
 
-# 前端 8 项 Vitest 单元测试 + TypeScript 类型检查 + Vite 生产构建
-cd frontend
+```shell
+python -m pytest -v
+python -m ruff check app tests
+```
+
+在 `frontend/` 中执行以下命令。
+
+```shell
 pnpm test
 pnpm type-check
 pnpm build
 ```
 
----
-
-## Project Structure · 目录结构
+<details>
+<summary><strong>仓库结构</strong></summary>
 
 ```text
 .
-├── .github/workflows/ci.yml  # GitHub Actions 自动化测试与构建流水线
-├── .env.example              # 环境变量配置模板（DeepSeek API Key）
-├── LICENSE                   # MIT 开源协议
-├── PROMPT.md                 # 第二部分：高思维密度 One-Shot 工程提示词
-├── README.md                 # 项目展示文档与启动指南
-├── docs/screenshots/         # 产品运行静态截图
-├── agents/                   # 全局可配置 Subagent 定义（explorer / reviewer / test-writer）
-├── skills/global/            # 全局多文件 Skill 技能包（含可执行审计/TDD 脚本与检查清单）
-├── demo-workspace/           # 演示工作区 1：Python 计算库（含专属 Skill 与校验脚本）
-├── demo-todo-app/            # 演示工作区 2：任务管理器（含独立 Skill 与专属 Subagent）
-├── backend/                  # FastAPI + Pydantic AI Harness 轻量后端（19 项 pytest）
-└── frontend/                 # Vue 3 + TypeScript 深色极客渐变工作台（8 项 Vitest）
+├── backend/           # FastAPI、Agent 执行与 Git 服务
+├── frontend/          # Vue 工作台、TypeScript 与 Vitest
+├── agents/            # 全局 Subagent 定义
+├── skills/global/     # 全局 Skills 技能包
+├── demo-workspace/    # Python 计算库演示
+├── demo-todo-app/     # 任务管理器演示
+├── docs/             # README 素材和产品截图
+└── PROMPT.md          # 设计与验收说明
 ```
 
----
+</details>
 
-## License · 开源协议
+## 开源协议
 
-本项目采用 [**MIT License**](./LICENSE) 协议开源。
+ORION Coder 采用 [MIT License](./LICENSE)。
