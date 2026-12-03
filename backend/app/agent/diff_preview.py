@@ -51,16 +51,35 @@ def build_tool_diff_preview(
         if isinstance(content, str):
             proposed_text = content
     elif tool_name == "edit_file":
-        old_text = args.get("old_text")
-        new_text = args.get("new_text")
-        replacements = args.get("replacements", 1)
-        if isinstance(old_text, str) and isinstance(new_text, str):
-            count = replacements if isinstance(replacements, int) and replacements > 0 else 1
-            if old_text in original_text:
-                proposed_text = original_text.replace(old_text, new_text, count)
-            else:
-                # 即使片段未完全命中，也展示意图变更帮助用户判断
-                proposed_text = original_text
+        replacements = args.get("replacements")
+        if isinstance(replacements, list) and replacements:
+            updated = original_text
+            for item in replacements:
+                if not isinstance(item, dict):
+                    continue
+                old_seg = item.get("old_text") or item.get("old") or item.get("search")
+                new_seg = item.get("new_text")
+                if new_seg is None:
+                    new_seg = item.get("new")
+                if new_seg is None:
+                    new_seg = item.get("replace")
+                if isinstance(old_seg, str) and isinstance(new_seg, str) and old_seg in updated:
+                    updated = updated.replace(old_seg, new_seg, 1)
+            proposed_text = updated
+        else:
+            old_text = args.get("old_text")
+            new_text = args.get("new_text")
+            if isinstance(old_text, str) and isinstance(new_text, str):
+                count = (
+                    replacements
+                    if isinstance(replacements, int) and replacements > 0
+                    else 1
+                )
+                if old_text in original_text:
+                    proposed_text = original_text.replace(old_text, new_text, count)
+                else:
+                    # 即使片段未完全命中，也展示意图变更帮助用户判断
+                    proposed_text = original_text
 
     if proposed_text is None:
         return None

@@ -69,3 +69,14 @@ def test_diff_preview_for_edit_and_write_file(tmp_path: Path) -> None:
     )
     assert write_diff is not None
     assert "+VALUE = 42" in write_diff
+
+    batch_diff = build_tool_diff_preview(
+        workspace_root=tmp_path,
+        tool_name="edit_file",
+        args={
+            "path": "calc.py",
+            "replacements": [{"old_text": "return a - b", "new_text": "return a + b"}],
+        },
+    )
+    assert batch_diff is not None
+    assert "+    return a + b" in batch_diff

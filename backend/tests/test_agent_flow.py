@@ -143,6 +143,8 @@ async def test_approve_edits_mode_auto_reads_and_pauses_on_edit_then_resumes(
 
     assert "thinking_delta" in event_types1
     assert "tool_result" in event_types1
+    read_result_evt = next(e for e in events1 if e["type"] == "tool_result")
+    assert "return a - b" in read_result_evt["output"]
     assert "approval_required" in event_types1
 
     approval_evt = next(e for e in events1 if e["type"] == "approval_required")

@@ -25,6 +25,7 @@ async def test_settings_workspace_and_skills_endpoints(tmp_path: Path) -> None:
         deepseek_api_key="",
         workspace_dir=str(workspace),
         global_skills_dir=str(global_skills),
+        sessions_dir_path=str(tmp_path / "sessions"),
     )
     app = create_app(custom_settings)
 

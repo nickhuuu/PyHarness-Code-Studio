@@ -49,6 +49,10 @@ class AppSettings(BaseSettings):
         default="./skills/global",
         description="全局 Skills 根目录",
     )
+    sessions_dir_path: str = Field(
+        default="",
+        description="可选自定义会话持久化目录（默认写入 backend/data/sessions）",
+    )
     backend_host: str = Field(default="127.0.0.1")
     backend_port: int = Field(default=8000)
 
@@ -114,6 +118,8 @@ class AppSettings(BaseSettings):
     @property
     def sessions_dir(self) -> Path:
         """返回本地会话持久化目录路径。"""
+        if self.sessions_dir_path.strip():
+            return self.resolve_path(self.sessions_dir_path)
         return (PROJECT_ROOT / "backend" / "data" / "sessions").resolve()
 
 

@@ -401,14 +401,18 @@ class AgentRunner:
                 "args": _parse_args_dict(event.part.args),
             }
         elif isinstance(event, FunctionToolResultEvent):
+            part = getattr(event, "part", None)
+            raw_output = getattr(part, "content", None)
+            if raw_output is None:
+                raw_output = event.content
             return {
                 "type": "subagent_event",
                 "parent_call_id": parent_call_id,
                 "agent_name": agent_name,
                 "kind": "tool_result",
                 "tool_call_id": event.tool_call_id,
-                "tool_name": "",
-                "output": _stringify_tool_result(event.content)[:1200],
+                "tool_name": str(getattr(part, "tool_name", "") or ""),
+                "output": _stringify_tool_result(raw_output)[:1200],
             }
         return None
 
@@ -529,9 +533,16 @@ class AgentRunner:
 
         elif isinstance(event, FunctionToolResultEvent):
             cid = event.tool_call_id
-            output_text = _stringify_tool_result(event.content)
+            part = getattr(event, "part", None)
+            raw_output = getattr(part, "content", None)
+            if raw_output is None:
+                raw_output = event.content
+            output_text = _stringify_tool_result(raw_output)
             record = tool_call_index.get(cid)
-            tool_name = record.get("tool_name", "") if record is not None else ""
+            tool_name = str(
+                getattr(part, "tool_name", "")
+                or (record.get("tool_name", "") if record is not None else "")
+            )
             duration_ms = 0
             if record is not None:
                 started = record.pop("started_at", None)
