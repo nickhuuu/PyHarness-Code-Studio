@@ -1,7 +1,7 @@
 """后端全局配置模块。
 
-统一加载项目根目录 .env 配置，解析演示工作区路径、全局 Skills 目录
-以及 DeepSeek API 连接参数，同时支持运行期覆盖 API 密钥以便本地调试。
+统一加载项目根目录 .env 配置，优先支持 DeepSeek 开放平台 API，
+同时兼容标准 OpenAI 协议的自定义接口与模型配置，便于本地调试与评审复现。
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ class AppSettings(BaseSettings):
         extra="ignore",
     )
 
+    # 主推荐配置：DeepSeek 开放平台
     deepseek_api_key: str = Field(default="", description="DeepSeek 开放平台 API 密钥")
     deepseek_base_url: str = Field(
         default="https://api.deepseek.com",
@@ -34,6 +35,12 @@ class AppSettings(BaseSettings):
         default="deepseek-chat",
         description="默认模型标识（deepseek-chat / deepseek-reasoner）",
     )
+
+    # 可选兼容配置：其他 OpenAI 协议兼容接口（仅在未填写 DeepSeek Key 时回退使用）
+    openai_api_key: str = Field(default="", description="可选 OpenAI 兼容接口密钥")
+    openai_api_base: str = Field(default="", description="可选 OpenAI 兼容接口地址")
+    openai_api_model: str = Field(default="", description="可选 OpenAI 兼容模型名称")
+
     workspace_dir: str = Field(
         default="./demo-workspace",
         description="演示编程工作区目录",
@@ -51,6 +58,43 @@ class AppSettings(BaseSettings):
         if expanded.is_absolute():
             return expanded.resolve()
         return (PROJECT_ROOT / expanded).resolve()
+
+    @property
+    def effective_api_key(self) -> str:
+        """返回当前生效的 API Key（优先 DeepSeek，其次回退 OpenAI 兼容配置）。"""
+        return (self.deepseek_api_key or self.openai_api_key).strip()
+
+    @property
+    def effective_base_url(self) -> str:
+        """返回当前生效的接口 Base URL。"""
+        if self.deepseek_api_key.strip():
+            return self.deepseek_base_url.strip() or "https://api.deepseek.com"
+        if self.openai_api_key.strip() and self.openai_api_base.strip():
+            return self.openai_api_base.strip()
+        return self.deepseek_base_url.strip() or "https://api.deepseek.com"
+
+    @property
+    def effective_default_model(self) -> str:
+        """返回当前生效的默认模型名称。"""
+        if self.deepseek_api_key.strip():
+            return self.deepseek_default_model.strip() or "deepseek-chat"
+        if self.openai_api_key.strip() and self.openai_api_model.strip():
+            return self.openai_api_model.strip()
+        return self.deepseek_default_model.strip() or "deepseek-chat"
+
+    @property
+    def is_deepseek_provider(self) -> bool:
+        """判断当前生效的接口是否为 DeepSeek 官方端点。"""
+        return "deepseek.com" in self.effective_base_url.lower()
+
+    @property
+    def available_models(self) -> list[str]:
+        """返回前端模型下拉列表候选值。"""
+        models = ["deepseek-chat", "deepseek-reasoner"]
+        current = self.effective_default_model
+        if current and current not in models:
+            models.insert(0, current)
+        return models
 
     @property
     def workspace_path(self) -> Path:
@@ -77,5 +121,5 @@ ExecutionMode = Literal["approve_edits", "full_auto"]
 ThinkingEffort = Literal["off", "low", "medium", "high"]
 SkillScope = Literal["global", "workspace"]
 
-# 全局单例配置（测试中可通过依赖覆盖替换）
+# 全局单例配置（测试中可通过 create_app 传入隔离配置）
 settings = AppSettings()

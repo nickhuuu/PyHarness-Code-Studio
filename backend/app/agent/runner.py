@@ -1,0 +1,668 @@
+"""Agent 流式执行器：统一封装 SSE 事件流、审批挂起恢复与 Subagent 嵌套事件桥接。"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+import uuid
+from collections.abc import AsyncIterable, AsyncIterator
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from pydantic_ai import (
+    AgentRunResultEvent,
+    AgentStreamEvent,
+    DeferredToolRequests,
+    DeferredToolResults,
+    FunctionToolCallEvent,
+    FunctionToolResultEvent,
+    PartDeltaEvent,
+    PartStartEvent,
+    RunContext,
+    TextPart,
+    TextPartDelta,
+    ThinkingPart,
+    ThinkingPartDelta,
+    ToolApproved,
+    ToolCallPart,
+    ToolCallPartDelta,
+    ToolDenied,
+)
+from pydantic_ai.models import Model
+
+from app.agent.diff_preview import build_tool_diff_preview
+from app.agent.factory import build_coding_agent, resolve_model
+from app.config import AppSettings, ExecutionMode, ThinkingEffort
+from app.schemas import ChatMessageRecord, PendingApprovalItem
+from app.services.session_store import SessionStore, StoredSession
+
+_SENTINEL = object()
+
+
+def _parse_args_dict(raw_args: Any) -> dict[str, Any]:
+    """将工具参数安全转换为字典，容错 JSON 字符串与 None。"""
+    if isinstance(raw_args, dict):
+        return raw_args
+    if isinstance(raw_args, str) and raw_args.strip():
+        try:
+            parsed = json.loads(raw_args)
+            return parsed if isinstance(parsed, dict) else {"raw": raw_args}
+        except json.JSONDecodeError:
+            return {"raw": raw_args}
+    return {}
+
+
+def _classify_tool(tool_name: str) -> str:
+    """根据工具名称归类审批展示类型。"""
+    if tool_name == "edit_file":
+        return "file_edit"
+    if tool_name in {"write_file", "create_directory"}:
+        return "file_write"
+    if tool_name in {"run_command", "start_command", "shell"}:
+        return "shell"
+    return "other"
+
+
+def _stringify_tool_result(content: Any) -> str:
+    """将工具返回内容转为适合前端展示的紧凑文本。"""
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    try:
+        return json.dumps(content, ensure_ascii=False, indent=2)
+    except TypeError:
+        return str(content)
+
+
+class AgentRunner:
+    """负责驱动单次对话与审批恢复，并将底层 SDK 事件归一化为前端 SSE 事件字典。"""
+
+    def __init__(
+        self,
+        *,
+        workspace_dir: Path,
+        global_skills_dir: Path,
+        session_store: SessionStore,
+        app_settings: AppSettings | None = None,
+        model_override: Model | None = None,
+    ) -> None:
+        self._workspace_dir = workspace_dir.resolve()
+        self._global_skills_dir = global_skills_dir.resolve()
+        self._session_store = session_store
+        self._settings = app_settings
+        self._model_override = model_override
+
+    def _resolve_model_for_session(
+        self,
+        session: StoredSession,
+        model_name: str | None,
+        thinking_effort: ThinkingEffort,
+    ) -> Model:
+        """优先使用测试注入模型，否则根据配置创建真实 LLM 模型。"""
+        if self._model_override is not None:
+            return self._model_override
+        if self._settings is None:
+            raise ValueError("缺少 AppSettings 配置，无法初始化模型")
+        return resolve_model(
+            self._settings,
+            requested_model=model_name or session.model,
+            thinking_effort=thinking_effort,
+        )
+
+    async def stream_user_message(
+        self,
+        session_id: str,
+        content: str,
+        *,
+        execution_mode: ExecutionMode | None = None,
+        thinking_effort: ThinkingEffort | None = None,
+        model_name: str | None = None,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """处理用户输入并输出结构化流式事件。"""
+        session = self._session_store.get(session_id)
+        if session.pending_approvals:
+            yield {
+                "type": "error",
+                "message": "当前会话仍有待处理的工具审批，请先批准或拒绝后再发送新消息。",
+            }
+            return
+
+        if execution_mode is not None:
+            session.execution_mode = execution_mode
+        if thinking_effort is not None:
+            session.thinking_effort = thinking_effort
+        if model_name is not None and model_name.strip():
+            session.model = model_name.strip()
+
+        # 首次发消息时用用户首句自动命名会话
+        if not session.messages and session.title in {"新编程会话", "新对话"}:
+            trimmed = content.strip().splitlines()[0]
+            session.title = trimmed[:28] + ("…" if len(trimmed) > 28 else "")
+
+        user_record = ChatMessageRecord(
+            id=uuid.uuid4().hex[:10],
+            role="user",
+            content=content,
+            created_at=datetime.now(UTC),
+        )
+        session.messages.append(user_record)
+        self._session_store.save(session)
+
+        async for evt in self._run_stream(
+            session=session,
+            user_prompt=content,
+            deferred_tool_results=None,
+        ):
+            yield evt
+
+    async def stream_approval_resume(
+        self,
+        session_id: str,
+        decisions: list[dict[str, Any]],
+    ) -> AsyncIterator[dict[str, Any]]:
+        """接收用户审批结果，通过 Pydantic AI 原生 DeferredToolResults 恢复挂起运行。"""
+        session = self._session_store.get(session_id)
+        if not session.pending_approvals:
+            yield {"type": "error", "message": "当前会话没有待处理的审批请求。"}
+            return
+
+        approval_map: dict[str, ToolApproved | ToolDenied] = {}
+        decision_lookup = {d["tool_call_id"]: d for d in decisions}
+        for pending in session.pending_approvals:
+            decision = decision_lookup.get(pending.tool_call_id)
+            if decision and decision.get("approved"):
+                approval_map[pending.tool_call_id] = ToolApproved()
+            else:
+                reason = (decision or {}).get("message") or "用户拒绝执行此敏感操作。"
+                approval_map[pending.tool_call_id] = ToolDenied(message=str(reason))
+
+        # 清除挂起标记并在上一条助手记录中回写审批状态
+        if session.messages and session.messages[-1].role == "assistant":
+            last_assistant = session.messages[-1]
+            for tc in last_assistant.tool_calls:
+                cid = tc.get("tool_call_id")
+                if cid in decision_lookup:
+                    approved = bool(decision_lookup[cid].get("approved"))
+                    tc["status"] = "approved" if approved else "denied"
+                    tc["decision_message"] = decision_lookup[cid].get("message")
+            last_assistant.pending_approvals = []
+
+        session.pending_approvals = []
+        self._session_store.save(session)
+
+        async for evt in self._run_stream(
+            session=session,
+            user_prompt=None,
+            deferred_tool_results=DeferredToolResults(approvals=approval_map),
+        ):
+            yield evt
+
+    async def _run_stream(
+        self,
+        *,
+        session: StoredSession,
+        user_prompt: str | None,
+        deferred_tool_results: DeferredToolResults | None,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """核心流式驱动逻辑：并发消费主 Agent 事件与 Subagent 回调事件队列。"""
+        try:
+            model = self._resolve_model_for_session(
+                session,
+                session.model,
+                session.thinking_effort,
+            )
+        except Exception as exc:
+            yield {"type": "error", "message": str(exc)}
+            return
+
+        queue: asyncio.Queue[Any] = asyncio.Queue()
+        active_subagent_calls: list[dict[str, Any]] = []
+        tool_call_index: dict[str, dict[str, Any]] = {}
+        subagent_index: dict[str, dict[str, Any]] = {}
+        thinking_started_at: float | None = None
+
+        # 如果是审批恢复，延续上一条助手消息卡片以保持时间线连贯；否则创建新助手消息
+        if (
+            deferred_tool_results is not None
+            and session.messages
+            and session.messages[-1].role == "assistant"
+        ):
+            assistant_record = session.messages[-1]
+            for tc in assistant_record.tool_calls:
+                if tc.get("tool_call_id"):
+                    tool_call_index[tc["tool_call_id"]] = tc
+            for sub in assistant_record.subagents:
+                if sub.get("tool_call_id"):
+                    subagent_index[sub["tool_call_id"]] = sub
+        else:
+            assistant_record = ChatMessageRecord(
+                id=uuid.uuid4().hex[:10],
+                role="assistant",
+                created_at=datetime.now(UTC),
+            )
+            session.messages.append(assistant_record)
+
+        async def handle_subagent_events(
+            ctx: RunContext[Any],
+            events: AsyncIterable[AgentStreamEvent],
+        ) -> None:
+            """捕获 SubAgents 子运行流事件，关联到外层 delegate_task 调用并实时入队。"""
+            parent_ref = active_subagent_calls[-1] if active_subagent_calls else None
+            parent_call_id = (
+                parent_ref["tool_call_id"] if parent_ref else (ctx.run_id or "subagent")
+            )
+            agent_name = parent_ref["agent_name"] if parent_ref else "subagent"
+
+            async for sub_event in events:
+                payload = self._serialize_subagent_event(
+                    parent_call_id=parent_call_id,
+                    agent_name=agent_name,
+                    event=sub_event,
+                )
+                if payload is not None:
+                    sub_record = subagent_index.get(parent_call_id)
+                    if sub_record is not None:
+                        sub_record.setdefault("events", []).append(payload)
+                    await queue.put(payload)
+
+        agent = build_coding_agent(
+            model=model,
+            workspace_dir=self._workspace_dir,
+            global_skills_dir=self._global_skills_dir,
+            execution_mode=session.execution_mode,
+            thinking_effort=session.thinking_effort,
+            subagent_event_handler=handle_subagent_events,
+        )
+
+        async def _producer() -> None:
+            nonlocal thinking_started_at
+            await queue.put(
+                {
+                    "type": "run_start",
+                    "session_id": session.id,
+                    "message_id": assistant_record.id,
+                    "execution_mode": session.execution_mode,
+                    "thinking_effort": session.thinking_effort,
+                    "model": session.model,
+                    "is_resume": deferred_tool_results is not None,
+                }
+            )
+            try:
+                async with agent.run_stream_events(
+                    user_prompt,
+                    message_history=session.pydantic_messages or None,
+                    deferred_tool_results=deferred_tool_results,
+                ) as event_stream:
+                    async for event in event_stream:
+                        await self._handle_parent_event(
+                            event=event,
+                            queue=queue,
+                            session=session,
+                            assistant_record=assistant_record,
+                            tool_call_index=tool_call_index,
+                            subagent_index=subagent_index,
+                            active_subagent_calls=active_subagent_calls,
+                            thinking_timer_box=[thinking_started_at],
+                        )
+                        # 同步思考计时状态
+                        if isinstance(event, PartStartEvent) and isinstance(
+                            event.part, ThinkingPart
+                        ):
+                            thinking_started_at = time.perf_counter()
+                        elif (
+                            isinstance(event, PartStartEvent)
+                            and isinstance(event.part, TextPart)
+                            and thinking_started_at is not None
+                        ):
+                            elapsed = int((time.perf_counter() - thinking_started_at) * 1000)
+                            assistant_record.thinking_ms += elapsed
+                            thinking_started_at = None
+            except Exception as exc:
+                await queue.put({"type": "error", "message": f"Agent 执行出错：{exc}"})
+            finally:
+                if thinking_started_at is not None:
+                    assistant_record.thinking_ms += int(
+                        (time.perf_counter() - thinking_started_at) * 1000
+                    )
+                    thinking_started_at = None
+                self._session_store.save(session)
+                await queue.put(_SENTINEL)
+
+        producer_task = asyncio.create_task(_producer())
+        try:
+            while True:
+                item = await queue.get()
+                if item is _SENTINEL:
+                    break
+                yield item
+        finally:
+            if not producer_task.done():
+                producer_task.cancel()
+                try:
+                    await producer_task
+                except asyncio.CancelledError:
+                    pass
+
+    def _serialize_subagent_event(
+        self,
+        *,
+        parent_call_id: str,
+        agent_name: str,
+        event: AgentStreamEvent,
+    ) -> dict[str, Any] | None:
+        """将子 Agent 内部的流式事件提炼为轻量级嵌套展示事件。"""
+        if isinstance(event, PartStartEvent) and isinstance(event.part, ThinkingPart):
+            if event.part.content:
+                return {
+                    "type": "subagent_event",
+                    "parent_call_id": parent_call_id,
+                    "agent_name": agent_name,
+                    "kind": "thinking",
+                    "content": event.part.content,
+                }
+        elif isinstance(event, PartDeltaEvent) and isinstance(event.delta, ThinkingPartDelta):
+            if event.delta.content_delta:
+                return {
+                    "type": "subagent_event",
+                    "parent_call_id": parent_call_id,
+                    "agent_name": agent_name,
+                    "kind": "thinking",
+                    "content": event.delta.content_delta,
+                }
+        elif isinstance(event, PartStartEvent) and isinstance(event.part, TextPart):
+            if event.part.content:
+                return {
+                    "type": "subagent_event",
+                    "parent_call_id": parent_call_id,
+                    "agent_name": agent_name,
+                    "kind": "text",
+                    "content": event.part.content,
+                }
+        elif isinstance(event, PartDeltaEvent) and isinstance(event.delta, TextPartDelta):
+            if event.delta.content_delta:
+                return {
+                    "type": "subagent_event",
+                    "parent_call_id": parent_call_id,
+                    "agent_name": agent_name,
+                    "kind": "text",
+                    "content": event.delta.content_delta,
+                }
+        elif isinstance(event, FunctionToolCallEvent):
+            return {
+                "type": "subagent_event",
+                "parent_call_id": parent_call_id,
+                "agent_name": agent_name,
+                "kind": "tool_call",
+                "tool_call_id": event.part.tool_call_id,
+                "tool_name": event.part.tool_name,
+                "args": _parse_args_dict(event.part.args),
+            }
+        elif isinstance(event, FunctionToolResultEvent):
+            return {
+                "type": "subagent_event",
+                "parent_call_id": parent_call_id,
+                "agent_name": agent_name,
+                "kind": "tool_result",
+                "tool_call_id": event.tool_call_id,
+                "tool_name": "",
+                "output": _stringify_tool_result(event.content)[:1200],
+            }
+        return None
+
+    async def _handle_parent_event(
+        self,
+        *,
+        event: Any,
+        queue: asyncio.Queue[Any],
+        session: StoredSession,
+        assistant_record: ChatMessageRecord,
+        tool_call_index: dict[str, dict[str, Any]],
+        subagent_index: dict[str, dict[str, Any]],
+        active_subagent_calls: list[dict[str, Any]],
+        thinking_timer_box: list[float | None],
+    ) -> None:
+        """处理主 Agent 的每个流式事件并写入展示记录与输出队列。"""
+        if isinstance(event, PartStartEvent):
+            part = event.part
+            if isinstance(part, ThinkingPart) and part.content:
+                assistant_record.thinking += part.content
+                await queue.put({"type": "thinking_delta", "delta": part.content})
+            elif isinstance(part, TextPart) and part.content:
+                assistant_record.content += part.content
+                await queue.put({"type": "text_delta", "delta": part.content})
+            elif isinstance(part, ToolCallPart):
+                args = _parse_args_dict(part.args)
+                record = {
+                    "tool_call_id": part.tool_call_id,
+                    "tool_name": part.tool_name,
+                    "args": args,
+                    "status": "running",
+                    "output": "",
+                    "started_at": time.perf_counter(),
+                    "duration_ms": 0,
+                }
+                tool_call_index[part.tool_call_id] = record
+                assistant_record.tool_calls.append(record)
+                await queue.put(
+                    {
+                        "type": "tool_call_start",
+                        "tool_call_id": part.tool_call_id,
+                        "tool_name": part.tool_name,
+                        "args": args,
+                    }
+                )
+
+        elif isinstance(event, PartDeltaEvent):
+            delta = event.delta
+            if isinstance(delta, ThinkingPartDelta) and delta.content_delta:
+                assistant_record.thinking += delta.content_delta
+                await queue.put({"type": "thinking_delta", "delta": delta.content_delta})
+            elif isinstance(delta, TextPartDelta) and delta.content_delta:
+                assistant_record.content += delta.content_delta
+                await queue.put({"type": "text_delta", "delta": delta.content_delta})
+            elif isinstance(delta, ToolCallPartDelta) and delta.args_delta:
+                await queue.put(
+                    {
+                        "type": "tool_call_delta",
+                        "tool_call_id": delta.tool_call_id,
+                        "args_delta": delta.args_delta,
+                    }
+                )
+
+        elif isinstance(event, FunctionToolCallEvent):
+            part = event.part
+            args = _parse_args_dict(part.args)
+            record = tool_call_index.get(part.tool_call_id)
+            if record is None:
+                record = {
+                    "tool_call_id": part.tool_call_id,
+                    "tool_name": part.tool_name,
+                    "args": args,
+                    "status": "running",
+                    "output": "",
+                    "started_at": time.perf_counter(),
+                    "duration_ms": 0,
+                }
+                tool_call_index[part.tool_call_id] = record
+                assistant_record.tool_calls.append(record)
+            else:
+                record["args"] = args
+                record["status"] = "running"
+
+            await queue.put(
+                {
+                    "type": "tool_call_start",
+                    "tool_call_id": part.tool_call_id,
+                    "tool_name": part.tool_name,
+                    "args": args,
+                }
+            )
+
+            # 识别 SubAgents 原生委派工具调用，推送专属 subagent_start 事件
+            if part.tool_name == "delegate_task":
+                agent_name = str(args.get("agent_name") or args.get("agent") or "self")
+                task_text = str(args.get("task") or args.get("prompt") or "")
+                sub_record = {
+                    "tool_call_id": part.tool_call_id,
+                    "agent_name": agent_name,
+                    "task": task_text,
+                    "status": "running",
+                    "events": [],
+                    "summary": "",
+                    "started_at": time.perf_counter(),
+                    "duration_ms": 0,
+                }
+                subagent_index[part.tool_call_id] = sub_record
+                active_subagent_calls.append(sub_record)
+                assistant_record.subagents.append(sub_record)
+                await queue.put(
+                    {
+                        "type": "subagent_start",
+                        "tool_call_id": part.tool_call_id,
+                        "agent_name": agent_name,
+                        "task": task_text,
+                    }
+                )
+
+        elif isinstance(event, FunctionToolResultEvent):
+            cid = event.tool_call_id
+            output_text = _stringify_tool_result(event.content)
+            record = tool_call_index.get(cid)
+            tool_name = record.get("tool_name", "") if record is not None else ""
+            duration_ms = 0
+            if record is not None:
+                started = record.pop("started_at", None)
+                if isinstance(started, float):
+                    duration_ms = int((time.perf_counter() - started) * 1000)
+                record["duration_ms"] = duration_ms
+                record["output"] = output_text[:4000]
+                if record.get("status") != "denied":
+                    record["status"] = "completed"
+
+            await queue.put(
+                {
+                    "type": "tool_result",
+                    "tool_call_id": cid,
+                    "tool_name": tool_name,
+                    "output": output_text[:4000],
+                    "duration_ms": duration_ms,
+                }
+            )
+
+            # 若为 Subagent 委派返回，关闭对应 Subagent 嵌套卡片
+            sub_record = subagent_index.get(cid)
+            if sub_record is not None:
+                started = sub_record.pop("started_at", None)
+                sub_duration = (
+                    int((time.perf_counter() - started) * 1000)
+                    if isinstance(started, float)
+                    else duration_ms
+                )
+                sub_record["duration_ms"] = sub_duration
+                sub_record["status"] = "completed"
+                sub_record["summary"] = output_text[:4000]
+                active_subagent_calls[:] = [
+                    item for item in active_subagent_calls if item["tool_call_id"] != cid
+                ]
+                await queue.put(
+                    {
+                        "type": "subagent_end",
+                        "tool_call_id": cid,
+                        "agent_name": sub_record["agent_name"],
+                        "summary": output_text[:4000],
+                        "duration_ms": sub_duration,
+                    }
+                )
+
+        elif isinstance(event, AgentRunResultEvent):
+            result = event.result
+            session.pydantic_messages = list(result.all_messages())
+            usage_obj = result.usage
+            usage_dict = {
+                "requests": usage_obj.requests,
+                "input_tokens": usage_obj.input_tokens,
+                "output_tokens": usage_obj.output_tokens,
+                "total_tokens": usage_obj.total_tokens,
+            }
+            assistant_record.usage = usage_dict
+            await queue.put({"type": "usage_update", "usage": usage_dict})
+
+            # 清理工具对象中的临时计时字段，避免序列化污染
+            for tc in assistant_record.tool_calls:
+                tc.pop("started_at", None)
+            for sub in assistant_record.subagents:
+                sub.pop("started_at", None)
+
+            if isinstance(result.output, DeferredToolRequests):
+                pending_items = self._build_pending_approvals(result.output)
+                session.pending_approvals = pending_items
+                assistant_record.pending_approvals = pending_items
+                for item in pending_items:
+                    tc = tool_call_index.get(item.tool_call_id)
+                    if tc is not None:
+                        tc["status"] = "awaiting_approval"
+                await queue.put(
+                    {
+                        "type": "approval_required",
+                        "approvals": [item.model_dump(mode="json") for item in pending_items],
+                    }
+                )
+                await queue.put(
+                    {
+                        "type": "run_end",
+                        "status": "awaiting_approval",
+                        "session_id": session.id,
+                        "message_id": assistant_record.id,
+                    }
+                )
+            else:
+                session.pending_approvals = []
+                assistant_record.pending_approvals = []
+                await queue.put(
+                    {
+                        "type": "run_end",
+                        "status": "completed",
+                        "session_id": session.id,
+                        "message_id": assistant_record.id,
+                    }
+                )
+
+    def _build_pending_approvals(
+        self,
+        deferred: DeferredToolRequests,
+    ) -> list[PendingApprovalItem]:
+        """将 DeferredToolRequests 转化为带 Diff / 命令预览的审批条目列表。"""
+        items: list[PendingApprovalItem] = []
+        raw_calls = list(deferred.approvals) + list(deferred.calls)
+        metadata_map = deferred.metadata or {}
+
+        for call in raw_calls:
+            args = _parse_args_dict(call.args)
+            meta = metadata_map.get(call.tool_call_id, {})
+            default_reason = "当前处于「编辑需审批」模式，敏感操作需经您确认后执行。"
+            reason = str(meta.get("reason") or default_reason)
+            category = _classify_tool(call.tool_name)
+            diff_preview = build_tool_diff_preview(
+                workspace_root=self._workspace_dir,
+                tool_name=call.tool_name,
+                args=args,
+            )
+            target_path = args.get("path") if isinstance(args.get("path"), str) else None
+            command = args.get("command") if isinstance(args.get("command"), str) else None
+
+            items.append(
+                PendingApprovalItem(
+                    tool_call_id=call.tool_call_id,
+                    tool_name=call.tool_name,
+                    args=args,
+                    reason=reason,
+                    category=category,  # type: ignore[arg-type]
+                    diff_preview=diff_preview,
+                    target_path=target_path,
+                    command=command,
+                )
+            )
+        return items
