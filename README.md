@@ -2,19 +2,25 @@
   <p><img src="./docs/readme/orion-coder-hero.jpg" alt="ORION Coder · Local AI Coding Workspace" width="100%" /></p>
   <h1>ORION Coder</h1>
   <p><strong>ORION Coder 是一款本地 AI 编程工作台，支持切换工作区、管理全局与工作区的多文件 Skills、配置并委派 Subagent，让你通过思考强度可调的流式对话跟踪执行，按需审批文件 Diff 和 Shell 命令或切换至全自动模式，任务结束后还可通过 Git 逐文件复查，并在回滚 Agent 改动时保留原有的未提交修改。</strong></p>
-  <p>
-    <a href="https://github.com/nickhuuu/PyHarness-Code-Studio/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/nickhuuu/PyHarness-Code-Studio/actions/workflows/ci.yml/badge.svg?branch=main" alt="main 分支的 CI 状态" height="22" /></a>
-    <a href="./backend/pyproject.toml"><img src="./docs/readme/badge-python.svg" alt="Python 3.11+" height="22" /></a>
-    <a href="./frontend/package.json"><img src="./docs/readme/badge-vue.svg" alt="Vue 3" height="22" /></a>
-    <a href="./LICENSE"><img src="./docs/readme/badge-license.svg" alt="MIT License" height="22" /></a>
-  </p>
-  <p>
+  <p align="center">
+    <a href="https://nickhuuu.github.io/PyHarness-Code-Studio/"><strong>🌐 在线前端体验 Demo</strong></a>
+    <br>
+    <br>
     <a href="#工作台预览">工作台预览</a> ·
     <a href="#快速启动">快速启动</a> ·
     <a href="#功能演示">功能演示</a> ·
     <a href="#架构与实现">架构与实现</a>
   </p>
+  <p align="center">
+    <a href="https://nickhuuu.github.io/PyHarness-Code-Studio/"><img src="https://img.shields.io/badge/Live%20Demo-GitHub%20Pages-2563EB?logo=githubpages&logoColor=white" alt="Live Frontend Demo" height="22" /></a>
+    <a href="https://github.com/nickhuuu/PyHarness-Code-Studio/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/nickhuuu/PyHarness-Code-Studio/actions/workflows/ci.yml/badge.svg?branch=main" alt="main 分支的 CI 状态" height="22" /></a>
+    <a href="./backend/pyproject.toml"><img src="./docs/readme/badge-python.svg" alt="Python 3.11+" height="22" /></a>
+    <a href="./frontend/package.json"><img src="./docs/readme/badge-vue.svg" alt="Vue 3" height="22" /></a>
+    <a href="./LICENSE"><img src="./docs/readme/badge-license.svg" alt="MIT License" height="22" /></a>
+  </p>
 </div>
+
+> **🌐 在线功能预览**提供纯前端页面交互体验。按「快速启动」部署后即可接入后端服务并运行完整流程。 [打开前端 Demo](https://nickhuuu.github.io/PyHarness-Code-Studio/)
 
 ## 工作台预览
 
