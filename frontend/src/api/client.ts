@@ -17,6 +17,8 @@ import type {
   WorkspaceFileContent,
   WorkspaceNode,
 } from '@/types/protocol'
+import { demoApiClient } from '@/api/demoMock'
+import { DEMO_MODE } from '@/utils/demo'
 import { SseChunkParser } from '@/utils/sseParser'
 
 const API_BASE = '/api'
@@ -95,7 +97,7 @@ async function streamPostEvents(
   }
 }
 
-export const apiClient = {
+const realApiClient = {
   // 系统与模型设置
   getSettings: () => requestJson<SettingsStatus>('/settings'),
   updateSettings: (payload: {
@@ -253,3 +255,6 @@ export const apiClient = {
     signal?: AbortSignal,
   ) => streamPostEvents(`/sessions/${sessionId}/approve`, { decisions }, onEvent, signal),
 }
+
+// 预览模式（GitHub Pages 静态演示）彻底拦截全部后端请求，返回内存 Mock 数据与模拟流
+export const apiClient: typeof realApiClient = DEMO_MODE ? demoApiClient : realApiClient

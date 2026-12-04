@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { apiClient } from '@/api/client'
 import ChatComposer from '@/components/ChatComposer.vue'
+import DemoOverlay from '@/components/demo/DemoOverlay.vue'
 import DiffViewerModal from '@/components/DiffViewerModal.vue'
 import FileViewerModal from '@/components/FileViewerModal.vue'
 import MessageTimeline from '@/components/MessageTimeline.vue'
@@ -13,6 +14,7 @@ import TopControlBar from '@/components/TopControlBar.vue'
 import { useChatSession } from '@/composables/useChatSession'
 import { useSkills } from '@/composables/useSkills'
 import { useWorkspace } from '@/composables/useWorkspace'
+import { DEMO_MODE, DEMO_SESSION_KEY, GITHUB_REPO_URL } from '@/utils/demo'
 import type {
   ExecutionMode,
   SettingsStatus,
@@ -219,8 +221,16 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="aurora-canvas flex h-screen w-screen overflow-hidden text-slate-100">
-    <!-- 左侧导航栏 -->
+  <div class="flex h-screen w-screen flex-col overflow-hidden bg-[#060812] text-slate-100">
+    <!-- GitHub Pages 纯前端预览横幅与首次进入提示弹窗 -->
+    <DemoOverlay
+      :enabled="DEMO_MODE"
+      :github-url="GITHUB_REPO_URL"
+      :session-key="DEMO_SESSION_KEY"
+    />
+
+    <div class="aurora-canvas flex min-h-0 flex-1 overflow-hidden text-slate-100">
+      <!-- 左侧导航栏 -->
     <SidebarNav
       v-model:active-view="activeView"
       :sessions="chat.sessions.value"
@@ -358,5 +368,6 @@ onMounted(() => {
       @update="handleUpdateSubagent"
       @delete="handleDeleteSubagent"
     />
+    </div>
   </div>
 </template>
